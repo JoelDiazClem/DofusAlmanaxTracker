@@ -21,6 +21,8 @@
   --equip-bg: #a6c8f5; --equip-text: #0b3566;
   --consum-bg: #fbd3e6; --consum-text: #6b0f47;
   --resource-bg: #c3e394; --resource-text: #27430a;
+  --breeding-bg: #86dcd3; --breeding-text: #063f3b;
+  --rune-bg: #d6c6ff; --rune-text: #3b1a78;
   --other-bg: #e2dfd6; --other-text: #3d3a33;
 }
 @media (prefers-color-scheme: dark) {
@@ -36,6 +38,8 @@
     --equip-bg: #14305a; --equip-text: #cfe2ff;
     --consum-bg: #7c2e48; --consum-text: #ffd3ea;
     --resource-bg: #3b5214; --resource-text: #dcf2b4;
+    --breeding-bg: #0d605b; --breeding-text: #c9f7f1;
+    --rune-bg: #54359c; --rune-text: #e8deff;
     --other-bg: #3a3833; --other-text: #dedbd2;
   }
 }
@@ -169,6 +173,8 @@ img.is-missing { visibility: hidden; }
 .type-equipment { --type-bg: var(--equip-bg); --type-text: var(--equip-text); }
 .type-consumables { --type-bg: var(--consum-bg); --type-text: var(--consum-text); }
 .type-resources { --type-bg: var(--resource-bg); --type-text: var(--resource-text); }
+.type-breeding { --type-bg: var(--breeding-bg); --type-text: var(--breeding-text); }
+.type-rune { --type-bg: var(--rune-bg); --type-text: var(--rune-text); }
 .type-other { --type-bg: var(--other-bg); --type-text: var(--other-text); }
 .is-adjacent .type { background: color-mix(in srgb, var(--type-bg) 50%, var(--bg)); }
 .buy { grid-area: buy; display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: .875rem; }
@@ -354,7 +360,18 @@ function presetRange(kind, today) {
 
 // Datos
 const API = 'https://api.dofusdu.de/dofus3/v1/es';
-const TYPE_LABELS = {equipment: 'Equipable', consumables: 'Consumible', resources: 'Recurso'};
+const ITEM_LISTS = ['equipment', 'consumables', 'resources'];
+const TYPE_LABELS = {equipment: 'Equipable', consumables: 'Consumible', resources: 'Recurso',
+  breeding: 'Ganadería', rune: 'Runa'};
+// Recursos que la API no separa, por el id de su tipo.
+const TYPE_CATEGORIES = {
+  257: 'breeding', // Carburante de cercados: los extractos y elixires
+  249: 'breeding', // Mákina
+  133: 'rune', // Runa de forjamagia
+  140: 'rune', // Runa de trascendencia
+  197: 'rune', // Runa astral
+  274: 'rune', // Dracorruna
+};
 
 function typeLabel(subtype) {
   return TYPE_LABELS[subtype] || 'Otro';
@@ -385,12 +402,12 @@ async function fetchYear(year, fetchFn = fetch) {
   return normalizeDays(list);
 }
 
-// El almanax trae nombres anticuados de algunos objetos; las listas de objetos, los actuales.
-// Devuelve por id {name, icon}, con icono solo si es otro, o null si el objeto no está en su lista.
+// El almanax trae nombres anticuados de algunos objetos; las listas de objetos, los actuales
+// y el tipo. Devuelve por id {name, subtype, icon}, con icono solo si es otro, o null si el objeto no está en su lista.
 async function fetchNames(days, fetchFn = fetch) {
   const wanted = {};
   for (const day of days) {
-    if (TYPE_LABELS[day.subtype]) (wanted[day.subtype] ??= new Map()).set(day.id, day);
+    if (ITEM_LISTS.includes(day.subtype)) (wanted[day.subtype] ??= new Map()).set(day.id, day);
   }
   const names = {};
   const results = await Promise.allSettled(Object.entries(wanted).map(async ([subtype, byId]) => {
@@ -402,7 +419,8 @@ async function fetchNames(days, fetchFn = fetch) {
     for (const item of list) {
       const day = byId.get(item?.ankama_id), icon = item?.image_urls?.icon;
       if (!day || !item.name) continue;
-      names[day.id] = {name: item.name, ...(icon && icon !== day.icon && {icon})};
+      names[day.id] = {name: item.name, subtype: TYPE_CATEGORIES[item.type?.id] ?? subtype,
+        ...(icon && icon !== day.icon && {icon})};
     }
   }));
   return {names, failed: results.some(({status}) => status === 'rejected')};
@@ -449,7 +467,7 @@ function parseCharacters(text, previous) {
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isCount = n => Number.isInteger(n) && n > 0;
-const isName = v => v === null || typeof v?.name === 'string';
+const isName = v => v === null || [v?.name, v?.subtype].every(text => typeof text === 'string');
 const isMark = (date, mark) => Boolean(parseYmd(date)) && isCount(mark?.id) && isCount(mark.qty);
 
 function parseJson(text) {
@@ -946,12 +964,12 @@ function renderDay(date) {
   bought.setAttribute('aria-label', `Comprado, ${dayAndMonth(date)}`);
   bought.onchange = () => setMarks(setMark(store.loadMarks(), day, bought.checked));
   cell.classList.toggle('is-bought', bought.checked);
-  const {name, icon} = withCurrentName(day);
+  const {name, icon, subtype} = withCurrentName(day);
   cell.append(
     renderIcon(icon),
     renderName(name),
     renderAmount(day.qty * state.chars, day.qty),
-    el('span', {className: typeClass(day.subtype)}, typeLabel(day.subtype)),
+    el('span', {className: typeClass(subtype)}, typeLabel(subtype)),
     el('label', {className: 'buy'}, bought, 'Comprado'));
   return cell;
 }
@@ -1259,10 +1277,10 @@ const apiDay = (date, id, qty, subtype = 'resources') => ({date, tribute: {quant
   item: {ankama_id: id, name: 'Objeto ' + id, subtype, image_urls: {icon: 'i' + id + '.png'}}}});
 const reply = (status, body) => ({ok: status === 200, status, json: async () => body});
 
-test('typeLabel', () => eq(['equipment','consumables','resources','quest'].map(typeLabel),
-  ['Equipable','Consumible','Recurso','Otro']));
-test('typeClass', () => eq(['equipment','consumables','resources','quest'].map(typeClass),
-  ['type type-equipment','type type-consumables','type type-resources','type type-other']));
+test('typeLabel', () => eq(['equipment','consumables','resources','breeding','rune','quest'].map(typeLabel),
+  ['Equipable','Consumible','Recurso','Ganadería','Runa','Otro']));
+test('typeClass', () => eq(['equipment','consumables','resources','breeding','rune','quest'].map(typeClass),
+  ['type type-equipment','type type-consumables','type type-resources','type type-breeding','type type-rune','type type-other']));
 test('normalizeDays convierte e ignora lo incompleto', () => {
   eq(normalizeDays([apiDay('2026-01-01', 5, 3), {date: '2026-01-02'}]),
     {'2026-01-01': {date: '2026-01-01', id: 5, name: 'Objeto 5', subtype: 'resources', icon: 'i5.png', qty: 3}});
@@ -1374,20 +1392,28 @@ test('fetchNames pide solo las listas que hacen falta y se queda con esos objeto
     D('2027-03-12', 7, 1), {...D('2027-03-13', 8, 1), subtype: 'quest'}];
   const r = await fetchNames(days, async (...a) => { urls.push(a); return itemsReply([5, 'Nuevo', 'a.png'], [6, 'Seis', 'c.png'], [99, 'Otro', 'd.png']); });
   eq(urls, [['https://api.dofusdu.de/dofus3/v1/es/items/resources/all']]);
-  eq(r, {names: {5: {name: 'Nuevo'}, 6: {name: 'Seis', icon: 'c.png'}, 7: null}, failed: false});
+  eq(r, {names: {5: {name: 'Nuevo', subtype: 'resources'}, 6: {name: 'Seis', subtype: 'resources', icon: 'c.png'}, 7: null}, failed: false});
+});
+test('fetchNames separa ganadería y runas por el tipo del objeto', async () => {
+  const types = {1: 257, 2: 249, 3: 133, 4: 140, 5: 197, 6: 274, 7: 149, 8: undefined};
+  const days = Object.keys(types).map(id => D('2027-01-0' + id, Number(id), 1));
+  const items = days.map(({id, name}) => ({ankama_id: id, name, type: types[id] && {id: types[id]}}));
+  const {names} = await fetchNames(days, async () => reply(200, {items}));
+  eq(Object.values(names).map(item => item.subtype),
+    ['breeding', 'breeding', 'rune', 'rune', 'rune', 'rune', 'resources', 'resources']);
 });
 test('fetchNames: una lista que falla no estropea las demás', async () => {
   const days = [D('2027-01-01', 1, 1), {...D('2027-01-02', 2, 1), subtype: 'equipment'}];
   for (const bad of [reply(500, {}), reply(200, {}), reply(200, {items: []}), reply(200, null)]) {
     const r = await fetchNames(days, async url => url.includes('equipment') ? bad : itemsReply([1, 'Uno', '']));
-    eq(r, {names: {1: {name: 'Uno'}}, failed: true});
+    eq(r, {names: {1: {name: 'Uno', subtype: 'resources'}}, failed: true});
   }
   eq(await fetchNames(days, async () => { throw new TypeError('sin red'); }), {names: {}, failed: true});
 });
 test('store guarda los nombres y descarta los ilegibles', () => {
-  const s = memStorage(), names = {5: {name: 'Nuevo'}, 6: null};
+  const s = memStorage(), names = {5: {name: 'Nuevo', subtype: 'rune'}, 6: null};
   createStore(() => s).saveNames(names); eq(createStore(() => s).loadNames(), names);
-  for (const bad of ['{roto', '[]', '{"5":{"name":3}}', '{"5":"x"}']) {
+  for (const bad of ['{roto', '[]', '{"5":{"name":3,"subtype":"rune"}}', '{"5":{"name":"Sin categoría"}}', '{"5":"x"}']) {
     s.m[P + 'names'] = bad; const st = createStore(() => s); eq(st.loadNames(), {}); eq(st.problem, '');
   }
 });

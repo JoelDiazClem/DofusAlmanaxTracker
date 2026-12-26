@@ -707,7 +707,7 @@ def check_names(b):
     open_month(b, 2027, 3)
     equal([name(stale), b.eval("asked"), text(b, warning)], ["Extracto nuevo", 0, ""], "siguiente visita sin red")
     open_list(b, {key: old_cache[key] for key in ("year:2026", "year:2027")} | {
-        "names": {33318: {"name": "Extracto nuevo"}, 1: None, 2: None, 3: None, 5: None}}, today=stale)
+        "names": {33318: {"name": "Extracto nuevo", "subtype": "breeding"}, 1: None, 2: None, 3: None, 5: None}}, today=stale)
     equal(text(b, row(33318, ".name")), "Extracto nuevo", "nombre en la lista")
 
     # Al abrir con red, lo guardado se corrige solo.
@@ -721,7 +721,7 @@ def check_names(b):
     equal(b.eval(f"JSON.parse(localStorage.getItem('{PREFIX}names'))[33318].name"), "Extracto nuevo", "guardado")
 
     # Actualizar vuelve a comprobar todos; si las listas fallan, vale el último nombre conocido.
-    seed(b, old_cache | {"names": {33318: {"name": "Intermedio"}, 1: None, 2: None, 3: None, 5: None}})
+    seed(b, old_cache | {"names": {33318: {"name": "Intermedio", "subtype": "resources"}, 1: None, 2: None, 3: None, 5: None}})
     open_month(b, 2027, 3)
     equal(name(stale), "Intermedio", "nombre conocido")
     done = "!document.querySelector('#update').disabled"
@@ -765,6 +765,63 @@ def check_names(b):
     b.wait(f"document.querySelector({json.dumps(cell(stale, '.name'))})?.textContent === '{real}'")
     equal(name("2027-03-17"), "Capa de pío verde", "equipable con la API real")
     b.screenshot(SHOTS / "nombres-reales.png")
+
+
+def check_categories(b):
+    """Ganadería y runas se separan de los recursos por el tipo que dan las listas de objetos."""
+    b.block_api(True)
+    days = dates_between("2027-01-04", "2027-01-09")
+    ids = [1, 2, 3, 4, 60, 70]
+    subtypes = ["equipment", "consumables", "resources", "quest", "resources", "resources"]
+    labels = ["Equipable", "Consumible", "Recurso", "Otro", "Ganadería", "Runa"]
+    year = {date: {"date": date, "id": item, "name": f"Objeto {item}", "subtype": subtype, "icon": ICON, "qty": 1}
+            for date, item, subtype in zip(days, ids, subtypes)}
+    items = [{"ankama_id": 60, "name": "Extracto", "type": {"id": 257}},
+             {"ankama_id": 70, "name": "Runa Vi", "type": {"id": 133}}]
+    shown = lambda: [text(b, cell(date, ".type")) for date in days]
+    january = lambda: open_month(b, 2027, 1)
+
+    b.viewport(1280, 900)
+    seed(b, {"year:2026": {}, "year:2027": year, "names": "", "marks": {}})
+    january()
+    b.wait("document.querySelector('#names-status .error')")
+    equal(shown(), labels[:4] + ["Recurso", "Recurso"], "sin listas queda la categoría del almanax")
+    answer_api(b, None, items)
+    b.click("#names-status button")
+    b.wait(f"document.querySelector({json.dumps(cell(days[4], '.type'))}).textContent === 'Ganadería'")
+    equal(shown(), labels, "categorías")
+
+    b.open(URL)
+    b.eval("window.today = () => '2027-01-04'; 0")
+    january()
+    equal(shown(), labels, "categorías en otra visita sin red")
+    for view in ("cal", "list"):
+        b.click(f"#tab-{view}")
+        place = [cell(date, ".type") if view == "cal" else row(item, ".type") for date, item in zip(days, ids)]
+        equal([text(b, each) for each in place], labels, f"categorías en {view}")
+        for scheme in ("light", "dark"):
+            b.scheme(scheme)
+            for width in (1280, 390):
+                b.viewport(width, 900)
+                for each in place:
+                    readable(b, each, f"a {width} en {scheme}")
+                b.screenshot(SHOTS / f"categorias-{view}-{width}-{scheme}.png")
+            colors = [b.eval(f"getComputedStyle(document.querySelector({json.dumps(each)})).backgroundColor")
+                      for each in place]
+            equal(len(set(colors)), 6, f"un color por categoría en {scheme}")
+    b.viewport(1280, 900)
+    january()
+
+    # Con la API real: un extracto y una runa.
+    b.block_api(False)
+    b.open(URL + "?test")
+    b.eval("localStorage.clear()")
+    b.open(URL)
+    open_month(b, 2027, 3)
+    label = lambda date: f"document.querySelector({json.dumps(cell(date, '.type'))})?.textContent"
+    b.wait(f"{label('2027-03-10')} === 'Ganadería' && {label('2027-03-18')} === 'Runa'")
+    equal(b.eval(label("2027-03-17")), "Equipable", "la capa sigue siendo equipable")
+    b.screenshot(SHOTS / "categorias-reales.png")
 
 
 def check_storage_warning(b):
