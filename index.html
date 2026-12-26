@@ -102,8 +102,22 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
 .title:has(#month:hover) .month, .title:has(#year:hover) .year { border-color: var(--text); text-decoration: underline; }
 .title:has(#month:focus-visible) .month, .title:has(#year:focus-visible) .year { outline: 2px solid var(--accent); outline-offset: 2px; }
 .title select { position: absolute; top: 0; height: 100%; opacity: 0; }
-#month { left: 0; width: var(--month-width); text-transform: capitalize; }
+#month { left: 0; width: var(--month-width); }
 #year { left: calc(var(--month-width) + 10px); width: var(--year-width); }
+/* Con el desplegable del sistema no se puede tachar; donde no se puede vestir, queda «Enero, completado». */
+@supports (appearance: base-select) {
+  .title select, .title select::picker(select) { appearance: base-select; }
+  .title select::picker(select) { margin: 4px 0; padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); }
+  .title option { gap: 10px; min-height: 44px; padding: 0 14px; }
+  .title option:hover { background: var(--band); }
+  .title option:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+  .title option::checkmark { display: none; } /* Lo elegido va en negativo, como en los botones: la marca es solo de lo comprado. */
+  .title option:checked { outline-color: var(--bg); background: var(--text); color: var(--bg); }
+  .title option:checked .label { color: inherit; }
+  #month option::before { content: ""; width: 20px; height: 20px; border-radius: 3px; font-weight: 700; line-height: 20px; text-align: center; }
+  #month .is-bought::before { content: "✓" / ""; background: var(--text); color: var(--surface); }
+  #month .is-bought:checked::before { background: var(--bg); color: var(--text); }
+}
 .field { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 #mark-month { min-width: 13rem; } /* Cabe el texto más largo: nada salta al cambiar entre marcar y desmarcar. */
 #chars { width: 5.5rem; cursor: text; }
@@ -180,8 +194,8 @@ img.is-missing { visibility: hidden; }
   text-underline-offset: 3px;
 }
 /* Comprado se apaga y se tacha: lo pendiente queda a la vista sin depender del color. */
-.is-bought .name, .is-bought .qty { color: var(--muted); }
-.is-bought .name, .is-bought .name:hover:enabled { text-decoration-line: line-through; }
+.is-bought :is(.name, .qty, .label) { color: var(--muted); }
+.is-bought .label, .is-bought .name, .is-bought .name:hover:enabled { text-decoration-line: line-through; }
 /* Tapa el icono un momento en vez de abrir hueco, para que la rejilla no salte. */
 .copied { grid-row: 1; grid-column: 1 / -1; justify-self: end; z-index: 1; padding: 4px; background: var(--surface); font-size: .8125rem; }
 .amount { grid-area: qty; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
@@ -365,6 +379,12 @@ function monthGrid(year, month0) {
 function monthDates(days, year, month0) {
   const last = new Date(year, month0 + 1, 0);
   return datesBetween(ymd(new Date(year, month0, 1)), ymd(last)).filter(date => days[date]);
+}
+
+// Un mes sin datos, o de un año sin cargar, no está completo.
+function isMonthDone(days, marks, year, month0) {
+  const dates = monthDates(days, year, month0);
+  return dates.length > 0 && dates.every(date => marks[date]);
 }
 
 const yearOf = date => Number(date.slice(0, 4));
@@ -680,6 +700,10 @@ const formatDate = (options) => {
 };
 const monthName = formatDate({month: 'long', year: 'numeric'});
 const monthOnly = formatDate({month: 'long'});
+const monthLabel = month0 => {
+  const name = monthOnly(ymd(new Date(2026, month0, 1)));
+  return name[0].toUpperCase() + name.slice(1);
+};
 const weekdayShort = formatDate({weekday: 'short'});
 const dayAndMonth = formatDate({day: 'numeric', month: 'long'});
 const fullDate = formatDate({day: 'numeric', month: 'long', year: 'numeric'});
@@ -1185,9 +1209,9 @@ function render() {
 
 function renderCalendar() {
   const entry = state.years[state.year], ready = entry.status === 'ready';
-  const month = monthOnly(ymd(new Date(state.year, state.month, 1)));
-  setText($('month-name'), month[0].toUpperCase() + month.slice(1));
+  setText($('month-name'), monthLabel(state.month));
   setText($('month-year'), String(state.year));
+  renderMonths(entry.days);
   $('month').value = state.month;
   $('year').value = state.year;
   $('prev').disabled = state.year === YEARS[0] && state.month === 0;
@@ -1199,9 +1223,18 @@ function renderCalendar() {
   $('grid').replaceChildren(...(ready ? monthGrid(state.year, state.month) : []).map(renderDay));
 }
 
+function renderMonths(days) {
+  for (const [month, option] of [...$('month').options].entries()) {
+    const done = isMonthDone(days, state.marks, state.year, month);
+    if (option.classList.toggle('is-bought', done) === (option.children.length > 1)) continue;
+    if (done) option.append(el('span', {className: 'sr-only'}, ', completado'));
+    else option.lastChild.remove();
+  }
+}
+
 function renderMarkMonth() {
   const {days} = state.years[state.year], dates = monthDates(days, state.year, state.month);
-  const complete = dates.length > 0 && dates.every(date => state.marks[date]);
+  const complete = isMonthDone(days, state.marks, state.year, state.month);
   const button = $('mark-month');
   button.disabled = !dates.length;
   setText(button, complete ? 'Desmarcar todo el mes' : 'Marcar todo el mes');
@@ -1268,7 +1301,7 @@ function start() {
   }
   addSavedYears();
   $('month').append(...Array.from({length: 12}, (_, month) =>
-    el('option', {value: month}, monthOnly(ymd(new Date(2026, month, 1))))));
+    el('option', {value: month}, el('span', {className: 'label'}, monthLabel(month)))));
   $('weekdays').append(...monthGrid(2027, 1).slice(0, 7).map(date => el('span', {}, weekdayShort(date))));
   $('prev').onclick = () => moveMonth(-1);
   $('next').onclick = () => moveMonth(1);
@@ -1554,6 +1587,12 @@ test('una fecha desmarcada en el calendario vuelve como pendiente', () => {
 test('keepMarked olvida las fechas que ya no están marcadas', () => {
   eq(keepMarked({1: ['2026-01-01', '2026-01-03'], 2: ['2026-01-02']}, {'2026-01-03': {id: 1, qty: 3}}),
     {1: ['2026-01-03'], 2: []});
+});
+test('isMonthDone solo con todos los días con datos marcados', () => {
+  const days = {'2027-01-02': {}, '2027-01-31': {}}, mark = {id: 1, qty: 1};
+  eq([{}, {'2027-01-02': mark}, {'2027-01-02': mark, '2027-01-31': mark}]
+    .map(marks => isMonthDone(days, marks, 2027, 0)), [false, false, true]);
+  eq(isMonthDone(days, {'2027-02-01': mark}, 2027, 1), false);
 });
 test('monthDates da solo los días del mes que tienen datos', () => {
   const days = {'2026-12-31': {}, '2027-01-02': {}, '2027-01-31': {}, '2027-02-01': {}};

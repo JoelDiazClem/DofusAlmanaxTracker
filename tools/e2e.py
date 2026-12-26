@@ -154,7 +154,8 @@ def check_month_menu(b):
     b.block_api(True)
     seed(b)
     choose_year(b, 2027)
-    equal(b.eval("[...document.querySelectorAll('#month option')].map(o => o.textContent)"), MONTHS, "meses")
+    equal(b.eval("[...document.querySelectorAll('#month option')].map(o => o.textContent)"),
+          [month.capitalize() for month in MONTHS], "meses")
     equal(b.eval("document.querySelector('h2#month-title') && !document.querySelector('#month-title select')"),
           True, "el título sigue siendo un encabezado con solo su texto")
     choose_month(b, 12)
@@ -176,10 +177,14 @@ def check_month_menu(b):
 
     choose_year(b, 2026)
     choose_month(b, 4)
+    b.key("Escape")  # el foco solo se señala a quien usa el teclado
     for name, title in (("month", "Mayo 2026"), ("year", "Mayo 2027")):
         b.eval(f"document.querySelector('#{name}').focus()")
         equal(b.eval(f"getComputedStyle(document.querySelector('.pick.{name}')).outlineStyle"), "solid", f"foco de {name}")
+        b.key("Enter")
+        b.wait(f"document.querySelector('#{name}').matches(':open')")
         b.key("ArrowDown")
+        b.key("Enter")
         b.wait(f"document.querySelector('#month-title').textContent === '{title}'")
         equal(b.eval("document.activeElement.id"), name, "el foco no se pierde al cambiar con el teclado")
 
@@ -216,6 +221,76 @@ def check_month_menu(b):
         b.wait(f"document.querySelector('#{name}').matches(':open')")
         b.key("Escape")
         b.wait(f"!document.querySelector('#{name}').matches(':open')")
+
+
+
+def check_done_months(b):
+    """En la lista de meses, uno comprado entero se ve como un objeto comprado."""
+    b.block_api(True)
+    done = """[...document.querySelectorAll('#month option')].filter(o => o.matches('.is-bought')).map(o => o.textContent)"""
+    january, february = dates_between("2027-01-01", "2027-01-31"), dates_between("2027-02-01", "2027-02-28")
+    some = {date: day for date, day in synthetic_years()[2027].items() if date < "2027-02-15"}
+    b.viewport(1280, 800)
+    seed(b, {"year:2027": some, "marks": marks_for(january + february[:13])})
+    open_month(b, 2027, 2)
+    equal(b.eval(done), ["Enero, completado"], "solo enero; los meses sin datos no cuentan")
+    b.click(cell("2027-02-14", ".bought"))
+    equal(b.eval(done), ["Enero, completado", "Febrero, completado"], "febrero con todos sus días con datos")
+    b.click(cell("2027-02-14", ".bought"))
+    equal(b.eval(done), ["Enero, completado"], "febrero otra vez a medias")
+    b.click("#mark-month")
+    equal(b.eval(done), ["Enero, completado", "Febrero, completado"], "febrero marcado entero")
+    choose_year(b, 2026)
+    equal(b.eval(done), [], "la lista es del año elegido")
+
+    # Otra pestaña quita las marcas.
+    choose_year(b, 2027)
+    b.eval("""localStorage.setItem('almanax-tracker:marks', '{}');
+        dispatchEvent(new StorageEvent('storage', {key: 'almanax-tracker:marks'}))""")
+    equal(b.eval(done), [], "cambio desde otra pestaña")
+
+    # Un año que no ha llegado no se da por completado aunque haya marcas.
+    seed(b, {"year:2027": "null", "marks": marks_for(january)})
+    b.eval("window.fetch = () => new Promise((_, no) => { window.fail = () => no(new TypeError('x')); }); 0")
+    open_month(b, 2027, 1)
+    equal(b.eval(done), [], "año cargando")
+    b.eval("fail()")
+    b.wait("document.querySelector('#status .error')")
+    equal(b.eval(done), [], "año con error")
+
+    look = """(() => {
+        const [a, c] = [1, 2].map(i => document.querySelector(`#month option:nth-child(${i})`));
+        const style = (el, part) => getComputedStyle(el, part);
+        const box = document.querySelector('#month').getBoundingClientRect(), list = a.getBoundingClientRect();
+        return {tachado: [a, c].map(o => style(o.querySelector('.label')).textDecorationLine),
+            color: style(a.querySelector('.label')).color === style(document.querySelector('#chars-hint')).color,
+            marca: [a, c].map(o => style(o, '::before').content),
+            alto: a.offsetHeight >= 44, dentro: list.left >= 0 && list.right <= innerWidth}; })()"""
+    for scheme in ("light", "dark"):
+        b.scheme(scheme)
+        for width in (1280, 320):
+            b.viewport(width, 844)
+            seed(b, {"marks": marks_for(january + dates_between("2027-03-01", "2027-03-31"))})
+            open_month(b, 2027, 2)
+            b.click("#month")
+            b.wait("document.querySelector('#month').matches(':open')")
+            equal(b.eval(look), {"tachado": ["line-through", "none"], "color": True, "marca": ['"✓" / ""', '""'],
+                                 "alto": True, "dentro": True}, f"lista de meses a {width} {scheme}")
+            b.screenshot(SHOTS / f"lista-meses-{width}-{scheme}.png")
+            b.key("ArrowDown")
+            b.screenshot(SHOTS / f"lista-meses-foco-{width}-{scheme}.png")
+            b.key("Enter")
+            equal([text(b, "#month-title"), b.eval("document.activeElement.id")], ["Marzo 2027", "month"], "elegido con teclado")
+            b.click("#month")
+            b.wait("document.querySelector('#month').matches(':open')")
+            b.screenshot(SHOTS / f"lista-meses-marzo-{width}-{scheme}.png")
+            b.key("Escape")
+            b.wait("!document.querySelector('#month').matches(':open')")
+            equal([text(b, "#month-title"), b.eval("document.activeElement.id")], ["Marzo 2027", "month"], "Escape")
+            b.click("#year")
+            b.wait("document.querySelector('#year').matches(':open')")
+            b.screenshot(SHOTS / f"lista-anos-{width}-{scheme}.png")
+            b.key("Escape")
 
 
 def open_month(b, year, month):
