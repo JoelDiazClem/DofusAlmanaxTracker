@@ -189,6 +189,11 @@ class Browser:
             time.sleep(0.05)
 
     def click(self, selector):
+        self.press(selector)
+        self.release()
+
+    def press(self, selector):
+        """Mueve el ratón al centro del elemento y deja el botón pulsado."""
         point = self.eval(f"""(() => {{
             const el = document.querySelector({json.dumps(selector)});
             if (!el) return null;
@@ -198,9 +203,12 @@ class Browser:
         }})()""")
         if not point:
             raise LookupError(f"no existe {selector}")
+        self._point = point
         self._send("Input.dispatchMouseEvent", type="mouseMoved", **point)
-        for kind in ("mousePressed", "mouseReleased"):
-            self._send("Input.dispatchMouseEvent", type=kind, button="left", clickCount=1, **point)
+        self._send("Input.dispatchMouseEvent", type="mousePressed", button="left", clickCount=1, **point)
+
+    def release(self):
+        self._send("Input.dispatchMouseEvent", type="mouseReleased", button="left", clickCount=1, **self._point)
 
     def key(self, name):
         code, number, text = KEYS[name]

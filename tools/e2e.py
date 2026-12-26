@@ -21,6 +21,9 @@ ICON = ("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='32' h
         "<rect width='32' height='32' fill='gray'/></svg>")
 
 
+OFFLINE = "Comprueba tu conexión. Si funciona, prueba más tarde."
+
+
 def equal(actual, expected, what):
     if actual != expected:
         raise AssertionError(f"{what}: esperado {expected!r}, obtenido {actual!r}")
@@ -133,11 +136,16 @@ def check_states(b):
     b.open(URL)
     b.wait(f"{message}.includes('No se han podido cargar los datos de')")
     year = b.eval("document.querySelector('#year').value")
-    equal(text(b, "#status p"), f"No se han podido cargar los datos de {year}. Comprueba tu conexión.",
-          "texto de error")
+    equal(text(b, "#status p"), f"No se han podido cargar los datos de {year}. {OFFLINE}", "texto de error")
     equal(text(b, "#status button"), "Reintentar", "botón de error")
     equal(b.eval("document.querySelectorAll('.day').length"), 0, "días con error")
     b.screenshot(SHOTS / "error.png")
+
+    b.eval("window.fetch = async () => new Response('{}', {status: 500}); 0")
+    b.click("#status button")
+    b.wait(f"{message}.includes('dofusdu.de')")
+    equal(text(b, "#status p"), f"No se han podido cargar los datos de {year}. El fallo es de dofusdu.de, "
+          "no de tu conexión. Prueba más tarde.", "texto con un error 500")
 
     b.eval("window.fetch = () => new Promise(() => {}); 0")
     b.click("#status button")
@@ -398,9 +406,34 @@ def check_storage_warning(b):
     equal(b.eval("document.querySelector('#storage-warning').hidden"), True, "sin aviso si todo va bien")
     seed(b, {"marks": "{roto"})
     equal(b.eval("document.querySelector('#storage-warning').offsetHeight > 0"), True, "aviso visible")
-    equal(text(b, "#storage-warning"), "No se han podido leer las marcas guardadas. Se ha conservado una "
-          "copia en el almacenamiento del navegador.", "texto de marcas rotas")
+    equal(text(b, "#storage-warning p"), "No se han podido leer las marcas que tenías guardadas. Descarga la "
+          "copia por si se puede reparar, o importa un archivo de marcas que exportaras antes.",
+          "texto de marcas rotas")
     b.screenshot(SHOTS / "marcas-rotas.png")
+
+    # La copia se puede recuperar también en otra visita, hasta que se descarta.
+    b.click(cell(seeded_day(3), ".bought"))
+    b.open(URL)
+    equal(is_bought(b, seeded_day(3)), True, "marca nueva tras recargar")
+    folder = SHOTS / "copia"
+    folder.mkdir()
+    b.downloads_to(folder)
+    b.eval("window.today = () => '2027-03-04'; 0")
+    equal([text(b, "#backup-download"), text(b, "#backup-drop")], ["Descargar copia", "Descartar copia"], "botones")
+    b.click("#backup-download")
+    saved = folder / "almanax-marcas-ilegibles-2027-03-04.txt"
+    wait_until(saved.exists, "no se descargó la copia")
+    equal(saved.read_text(encoding="utf-8"), "{roto", "contenido de la copia")
+    b.click("#backup-drop")
+    equal(b.dialogs[-1], "¿Borrar la copia de las marcas ilegibles? Si no la has descargado, no podrás "
+          "recuperarla.", "confirmación de descarte")
+    equal(b.eval(f"localStorage.getItem('{PREFIX}marks-backup')"), "{roto", "cancelar conserva la copia")
+    b.answer_dialogs(True)
+    b.click("#backup-drop")
+    equal(b.eval(f"localStorage.getItem('{PREFIX}marks-backup')"), None, "copia descartada")
+    equal(b.eval("document.querySelector('#storage-warning').hidden"), True, "sin aviso tras descartar")
+    equal(b.eval("document.activeElement.id"), "update", "foco tras descartar")
+    equal(stored_marks(b), mark(seeded_day(3)), "las marcas nuevas siguen")
 
     # Si la copia no cabe, el original no se toca aunque otras escrituras sí quepan.
     b.eval(f"""localStorage.setItem('{PREFIX}marks', '{{roto'); localStorage.removeItem('{PREFIX}marks-backup');
@@ -410,15 +443,111 @@ def check_storage_warning(b):
     b.click(cell(seeded_day(2), ".bought"))
     equal(is_bought(b, seeded_day(2)), True, "marca en memoria sin copia")
     equal(b.eval(f"localStorage.getItem('{PREFIX}marks')"), "{roto", "original conservado sin copia")
-    equal("No se han podido leer" in text(b, "#storage-warning"), True, "sigue el aviso de marcas rotas")
+    equal(text(b, "#storage-warning p"), "No se han podido leer las marcas que tenías guardadas, y las nuevas no "
+          "se están guardando porque no caben junto a la copia de las antiguas. Descarga la copia y después "
+          "descártala.", "aviso de que no se guarda")
+    b.screenshot(SHOTS / "copia-sin-sitio.png")
+    b.click("#backup-drop")
+    equal(stored_marks(b), mark(seeded_day(2)), "al descartar se guardan las nuevas")
+    equal(b.eval("document.querySelector('#storage-warning').hidden"), True, "sin aviso al volver a guardar")
 
     seed(b, {"marks": {}})
     date = seeded_day(2)
     b.eval("Storage.prototype.setItem = () => { throw new Error('lleno'); }; 0")
     b.click(cell(date, ".bought"))
     equal(is_bought(b, date), True, "la marca vale mientras la página siga abierta")
-    equal(text(b, "#storage-warning"), "El navegador no permite guardar. Las marcas se perderán al cerrar "
+    equal(text(b, "#storage-warning p"), "El navegador no permite guardar. Las marcas se perderán al cerrar "
           "la página.", "texto sin almacenamiento")
+
+
+def check_no_shift(b):
+    """Ningún mensaje que llega tarde mueve el calendario ni tapa el final de la página."""
+    b.block_api(True)
+    marked = seeded_day(2)
+    top = "document.querySelector('#grid').getBoundingClientRect().top + scrollY"
+    for width in (1280, 768, 375):
+        b.viewport(width, 800)
+        seed(b, {"marks": mark(marked)})
+        before = b.eval(top)
+        b.eval("window.fetch = () => new Promise((_, no) => { window.fail = () => no(new TypeError('x')); }); 0")
+        b.click("#update")
+        equal(text(b, "#update-status"), "Actualizando…", "actualizando")
+        equal(b.eval(top), before, f"calendario quieto al actualizar a {width}")
+        b.eval("fail()")
+        b.wait("document.querySelector('#update-status .error')")
+        equal(b.eval(top), before, f"calendario quieto con el error a {width}")
+        b.screenshot(SHOTS / f"aviso-error-{width}.png")
+        day = {"date": marked, "tribute": {"quantity": 7, "item": {
+            "ankama_id": 99, "name": "Nuevo", "subtype": "resources"}}}
+        b.eval(f"window.fetch = async () => new Response({json.dumps(json.dumps([day]))}); 0")
+        b.click("#update-status button")
+        b.wait("!document.querySelector('#notice').hidden")
+        equal(b.eval(top), before, f"calendario quieto con el aviso a {width}")
+        b.eval("scrollTo(0, 0)")
+        b.screenshot(SHOTS / f"aviso-marca-{width}.png")
+        equal(b.eval("(r => r.top >= 0 && r.bottom <= innerHeight)"
+                     "(document.querySelector('#notice').getBoundingClientRect())"), True, f"aviso a la vista a {width}")
+        b.eval("scrollTo(0, document.documentElement.scrollHeight)")
+        equal(b.eval("document.querySelector('#grid').getBoundingClientRect().bottom <="
+                     " document.querySelector('#alerts').getBoundingClientRect().top"), True,
+              f"el aviso no tapa el final a {width}")
+        # El mensaje de éxito se retira solo, sin mover nada aunque se esté al final de la página.
+        scroll = b.eval("scrollY")
+        b.wait("getComputedStyle(document.querySelector('#update-status')).visibility === 'hidden'")
+        equal(b.eval("scrollY"), scroll, f"página quieta al irse el mensaje a {width}")
+        b.click("#notice button")
+        # Un fallo de guardado que aparece a mitad de uso tampoco empuja las casillas.
+        b.eval("Storage.prototype.setItem = () => { throw new Error('lleno'); }; 0")
+        b.click(cell(marked, ".bought"))
+        equal(b.eval("document.querySelector('#storage-warning').hidden"), False, "aviso de guardado")
+        equal(b.eval(top), before, f"calendario quieto con el aviso de guardado a {width}")
+
+
+def check_open_today(b):
+    """Al abrir, hoy se ve entero en cualquier tamaño, con datos guardados o recién descargados."""
+    b.block_api(True)
+    if not datetime.date(2026, 1, 1) <= datetime.date.today() <= datetime.date(2027, 12, 31):
+        return
+    visible = """(r => r.top >= 0 && r.bottom <= innerHeight)(document.querySelector('.is-today')
+        .getBoundingClientRect())"""
+    for size in ((1920, 1080), (1366, 650), (1280, 800), (899, 800), (700, 800), (390, 844), (320, 568)):
+        b.viewport(*size)
+        seed(b)
+        equal(b.eval(visible), True, f"hoy a la vista al abrir a {size}")
+        b.open(URL)
+        equal(b.eval(visible), True, f"hoy a la vista al recargar a {size}")
+    b.screenshot(SHOTS / "hoy-320.png")
+    year = datetime.date.today().year
+    answer = json.dumps(json.dumps([{"date": date, "tribute": {"quantity": day["qty"], "item": {
+        "ankama_id": day["id"], "name": day["name"], "subtype": day["subtype"]}}}
+        for date, day in synthetic_years()[year].items()]))
+    b.eval(f"""localStorage.clear(); state.years = {{}}; window.fetch = () => new Promise(done => {{
+        window.answer = () => done(new Response({answer})); }}); showToday(); 0""")
+    equal(b.eval("document.querySelectorAll('.day').length"), 0, "sin días mientras carga")
+    b.eval("answer()")
+    b.wait("document.querySelector('.is-today')")
+    b.wait(visible, timeout=3)
+
+
+def check_affordances(b):
+    b.block_api(True)
+    b.viewport(1280, 800)
+    seed(b)
+    equal(b.eval("document.title"), b.eval("document.querySelector('h1').textContent"), "un solo nombre")
+    b.click("#tab-list")
+    equal(b.eval("""['from', 'to'].flatMap(id => [undefined, '::-webkit-calendar-picker-indicator'].map(part =>
+        getComputedStyle(document.getElementById(id), part).cursor))"""), ["pointer"] * 4, "puntero en las fechas")
+    for scheme in ("light", "dark"):
+        b.scheme(scheme)
+        for selector in ("#tab-list", "[data-preset='7']", "#tab-cal"):
+            color = f"getComputedStyle(document.querySelector({json.dumps(selector)})).backgroundColor"
+            resting = b.eval(color)
+            b.press(selector)
+            pressed = b.eval(color)
+            b.release()
+            if pressed == resting:
+                raise AssertionError(f"{selector} no cambia al pulsarlo en {scheme}")
+            b.click("#tab-list")
 
 
 LIST_TODAY = "2026-12-26"  # 7 y 30 días cruzan de año
@@ -584,7 +713,7 @@ def check_list_states(b):
     b.block_api(True)
     b.viewport(1280, 800)
     status = "document.querySelector('#list-status').textContent"
-    nothing = "No queda nada por comprar en estas fechas"
+    nothing = "No queda nada por comprar en estas fechas."
     open_list(b)
     b.eval("window.asked = 0; window.fetch = () => { asked++; return new Promise(() => {}); }; 0")
     set_date(b, "from", "2027-01-05")
@@ -619,8 +748,7 @@ def check_list_states(b):
     # 2027 sin datos: 2026 está guardado, pero no se enseña una lista a medias.
     open_list(b, {"year:2027": "null"})
     b.wait(f"{status}.includes('No se han podido cargar')")
-    equal(text(b, "#list-status p"), "No se han podido cargar los datos de 2027. Comprueba tu conexión.",
-          "texto de error")
+    equal(text(b, "#list-status p"), f"No se han podido cargar los datos de 2027. {OFFLINE}", "texto de error")
     equal(text(b, "#list-status button"), "Reintentar", "botón de error")
     equal(rows(b), {}, "sin lista parcial")
     equal(nothing in b.eval(status), False, "sin decir que no queda nada con un error")
@@ -682,7 +810,7 @@ def check_export_import(b):
 
     one = mark(third)
     seed(b, {"marks": one})
-    question = "Ahora tienes 1 marcas. El archivo trae 2. ¿Sustituir las actuales?"
+    question = "Ahora tienes 1 marca y el archivo trae 2. ¿Sustituir lo que tienes por lo del archivo?"
     import_file(b, saved, accept=False)
     equal(b.dialogs[-1], question, "texto de la confirmación")
     equal([stored_marks(b), is_bought(b, third), is_bought(b, first)], [one, True, False], "cancelar no cambia")
@@ -701,10 +829,12 @@ def check_export_import(b):
     broken.write_text("x", encoding="utf-8")
     asked = len(b.dialogs)
     import_file(b, broken)
-    equal(text(b, "#backup-status"),
+    equal(text(b, "#backup-status p"),
           "El archivo no es una copia de marcas válida. No se ha cambiado nada.", "mensaje de error")
     equal([len(b.dialogs), stored_marks(b), is_bought(b, first)], [asked, two, True], "nada cambia")
     b.screenshot(SHOTS / "importar-error.png")
+    b.click("#backup-status button")
+    equal([text(b, "#backup-status"), b.eval("document.activeElement.id")], ["", "update"], "Entendido cierra el error")
 
     # Objetos que no tocan: uno del año a la vista y otro de un año guardado que no se ha abierto.
     seed(b, {"marks": {}})
@@ -786,7 +916,7 @@ def check_layout(b):
     backgrounds = []
     for scheme in ("light", "dark"):
         b.scheme(scheme)
-        for width, columns in ((1280, 7), (900, 7), (360, 1)):
+        for width, columns in ((1280, 7), (900, 7), (899, 2), (700, 2), (600, 2), (360, 1)):
             b.viewport(width, 800)
             where = f"{width} {scheme}"
             layout = b.eval(LAYOUT)
@@ -806,7 +936,7 @@ def check_layout(b):
             equal(layout["short"], [], f"controles de la lista de menos de 44 px a {where}")
             lines = b.eval("""new Set([...document.querySelector('.row').children]
                 .map(e => e.getBoundingClientRect()).map(r => Math.round((r.top + r.bottom) / 2))).size""")
-            equal(lines, 2 if width == 360 else 1, f"líneas por fila a {where}")
+            equal(lines, 2 if width < 760 else 1, f"líneas por fila a {where}")
             b.screenshot(SHOTS / f"lista-{width}-{scheme}.png")
             b.click("#tab-cal")
         low = {pair: ratio for pair, ratio in b.eval(CONTRAST).items() if not ratio >= 4.5}

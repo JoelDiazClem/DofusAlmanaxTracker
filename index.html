@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Almanax de Dofus</title>
+<title>Almanax Tracker</title>
 <style>
 /* Agenda de Dofus para quien compra a diario: sobria y uniforme (ENERGY 1, RHYTHM 1, MOTION 1). */
 :root {
@@ -40,7 +40,8 @@ body {
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-button, select, label:has(input, select), input[type="checkbox"] { cursor: pointer; }
+button, select, label:has(input, select), input[type="checkbox"], input[type="date"],
+::-webkit-calendar-picker-indicator { cursor: pointer; }
 button:disabled, input:disabled, label:has(:disabled) { cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button, select, input[type="number"], input[type="date"] {
@@ -56,7 +57,8 @@ button, select, input[type="number"], input[type="date"] {
 button:hover:enabled, select:hover, input[type="number"]:hover, input[type="date"]:hover { border-color: var(--text); text-decoration: underline; }
 button:active:enabled { background: var(--bg); }
 /* Lo elegido va en negativo: se distingue por claridad, no por tono, y el acento queda para hoy. */
-[aria-pressed="true"], [aria-pressed="true"]:active:enabled { border-color: var(--text); background: var(--text); color: var(--bg); }
+[aria-pressed="true"] { border-color: var(--text); background: var(--text); color: var(--bg); }
+[aria-pressed="true"]:active:enabled { background: var(--muted); }
 button:disabled { border-style: dashed; color: var(--muted); }
 
 header, main, footer { max-width: 1400px; margin: 0 auto; padding: 0 16px; }
@@ -72,23 +74,22 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
 .year { margin-left: auto; }
 #chars { width: 5.5rem; cursor: text; }
 #chars-hint { margin-right: 16px; color: var(--muted); font-size: .875rem; }
-#update-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-#update-status p, #backup-status p { margin: 0; }
-.tabs, .backup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-/* La copia se usa poco: apartada de las vistas. El mensaje va en su propia línea para no mover
-   los botones; vacío no debe ocupar sitio, pero sigue presente para los lectores de pantalla. */
-.views-row { align-items: flex-start; }
-.backup { flex: 1 1 19rem; justify-content: flex-end; }
-#backup-status { flex-basis: 100%; text-align: right; }
-#backup-status:empty { margin-top: -8px; }
+.tabs, .backup, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.backup { flex: 1 1 19rem; justify-content: flex-end; } /* La copia se usa poco: apartada de las vistas. */
 
 #status:not(:empty) { padding: 32px 0; }
 #status p, #list-status p { margin: 0 0 12px; }
 #list-status:not(:empty) { padding: 12px 0; }
-.error, #storage-warning { color: var(--warn); }
+.error, #storage-warning p { color: var(--warn); }
+/* Los avisos llegan tarde: al final de la página y pegados al borde de abajo se ven sin empujar
+   los días ni tapar el último. */
+#alerts { position: sticky; bottom: 0; z-index: 2; max-height: 40vh; overflow-y: auto; pointer-events: none; }
+html:has(#alerts > :not(:empty, [hidden], .is-past)) { scroll-padding-bottom: 40vh; } /* El foco no queda detrás de un aviso. */
 /* Avisos con el mismo borde y radio que las celdas: son parte de la hoja. */
-#storage-warning, #notice { margin: 16px 0; padding: 12px; border: 1px solid; border-radius: 4px; background: var(--surface); }
-#notice p { margin: 0 0 12px; }
+#alerts > :not(:empty) { margin: 8px 0 0; padding: 12px; border: 1px solid var(--text); border-radius: 4px; background: var(--surface); pointer-events: auto; }
+#alerts p { margin: 0; }
+#alerts .actions { margin-top: 12px; }
+#alerts > .is-past { visibility: hidden; } /* Deja su hueco para que la página no salte al retirarse. */
 
 #weekdays, #grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 #weekdays { margin-bottom: 6px; color: var(--muted); font-size: .875rem; }
@@ -106,7 +107,7 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
   border-radius: 4px; /* Esquina discreta y sin sombra: es una hoja, no una tarjeta flotante. */
   background: var(--surface);
 }
-.day.is-today { border: 2px solid var(--accent); padding: 7px 7px 0; } /* Hoy es el foco de la pantalla; la palabra evita depender del color. */
+.day.is-today { scroll-margin: 16px 0; border: 2px solid var(--accent); padding: 7px 7px 0; } /* Hoy es el foco de la pantalla; la palabra evita depender del color. */
 .head { grid-area: head; }
 .head strong { color: var(--accent); }
 .day img, .row img { grid-area: icon; width: 32px; height: 32px; }
@@ -154,9 +155,10 @@ img.is-missing { visibility: hidden; }
 .row .copied { grid-area: type; width: 0; min-width: 100%; padding: 4px 0; }
 
 @media (max-width: 899px) {
-  /* Siete columnas no caben con nombres legibles: el mes pasa a ser una lista de días. */
+  /* Siete columnas no caben con nombres legibles: el mes pasa a ser una lista de días, en dos
+     columnas mientras quepan para que la cantidad no quede lejos del nombre. */
   #weekdays, .blank { display: none; }
-  #grid { grid-template-columns: minmax(0, 1fr); }
+  #grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .day { grid-template: "head head buy" auto "icon name qty" auto "icon type qty" auto / 32px minmax(0, 1fr) auto; padding: 0 12px 8px; }
   .day.is-today { padding: 0 11px 7px; }
   .day:has(.no-data) { padding-top: 8px; }
@@ -169,7 +171,7 @@ img.is-missing { visibility: hidden; }
   #month-title { order: -1; width: 100%; text-align: left; }
   .year { margin-left: 0; }
   .backup { justify-content: flex-start; }
-  #backup-status { text-align: left; }
+  #grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 759px) { /* Con menos ancho, en una sola línea los nombres se parten a media palabra. */
   .row { grid-template: "buy buy days qty" auto "icon name type type" auto / 32px minmax(0, 1fr) auto auto; column-gap: 8px; }
@@ -184,9 +186,8 @@ img.is-missing { visibility: hidden; }
     <label class="field">Personajes <input type="number" id="chars" min="1" max="999" aria-describedby="chars-hint"></label>
     <span id="chars-hint">Cambiar el número no desmarca lo ya comprado.</span>
     <button type="button" id="update">Actualizar datos</button>
-    <div id="update-status" role="status"></div>
   </div>
-  <div class="toolbar views-row">
+  <div class="toolbar">
     <nav class="tabs" aria-label="Vistas">
       <button type="button" id="tab-cal" aria-pressed="true">Calendario</button>
       <button type="button" id="tab-list" aria-pressed="false">Lista de compra</button>
@@ -195,13 +196,10 @@ img.is-missing { visibility: hidden; }
       <button type="button" id="export">Exportar marcas</button>
       <button type="button" id="import">Importar marcas</button>
       <input type="file" id="import-file" accept=".json,application/json" hidden>
-      <div id="backup-status" role="status"></div>
     </div>
   </div>
 </header>
 <main>
-  <p id="storage-warning" role="alert" hidden></p>
-  <div id="notice" role="status" hidden></div>
   <section id="view-cal" aria-labelledby="month-title">
     <div class="toolbar">
       <button type="button" id="prev">Anterior</button>
@@ -226,6 +224,18 @@ img.is-missing { visibility: hidden; }
     <div id="list-status" role="status" tabindex="-1"></div>
     <ul id="list-body"></ul>
   </section>
+  <div id="alerts">
+    <div id="update-status" role="status"></div>
+    <div id="backup-status" role="status"></div>
+    <div id="notice" role="status" hidden></div>
+    <div id="storage-warning" role="alert" hidden>
+      <p></p>
+      <div class="actions">
+        <button type="button" id="backup-download">Descargar copia</button>
+        <button type="button" id="backup-drop">Descartar copia</button>
+      </div>
+    </div>
+  </div>
 </main>
 <footer>Datos de dofusdu.de. Tus marcas se guardan solo en este navegador.</footer>
 <div id="live" class="sr-only" aria-live="polite"></div>
@@ -312,6 +322,12 @@ async function fetchYear(year, fetchFn = fetch) {
   return normalizeDays(list);
 }
 
+// fetch rechaza con TypeError si la petición no llega; lo demás es una respuesta mala del servicio.
+function loadAdvice(err) {
+  return err instanceof TypeError ? 'Comprueba tu conexión. Si funciona, prueba más tarde.'
+    : 'El fallo es de dofusdu.de, no de tu conexión. Prueba más tarde.';
+}
+
 // Lo descargado sustituye fecha a fecha; lo que no venga en la respuesta se conserva.
 function mergeYear(old, fresh) {
   return {...old, ...fresh};
@@ -396,6 +412,16 @@ function createStore(getStorage) {
       if (unsaved.has('marks-backup')) unsaved.set('marks', value);
       else write('marks', value);
     },
+    // El texto original de unas marcas ilegibles, también en visitas posteriores; null si no hay.
+    loadBackup: () => read('marks-backup'),
+    savesMarks: () => !unsaved.has('marks') && !unsaved.has('marks-backup'),
+    dropBackup() {
+      const marks = store.loadMarks();
+      unsaved.delete('marks-backup');
+      try { getStorage().removeItem(PREFIX + 'marks-backup'); } catch { /* sin acceso tampoco hay copia guardada */ }
+      store.problem = '';
+      write('marks', JSON.stringify(marks)); // pisa el original ilegible, que si no volvería a copiarse
+    },
     loadChars: () => parseCharacters(read('chars') ?? '', 1),
     saveChars: n => write('chars', String(n)),
     loadYear(year) {
@@ -432,6 +458,11 @@ function importMarks(text) {
     marks[date] = mark;
   }
   return marks;
+}
+
+function importQuestion(current, incoming) {
+  return `Ahora tienes ${current} ${current === 1 ? 'marca' : 'marcas'} y el archivo trae ${incoming}. `
+    + '¿Sustituir lo que tienes por lo del archivo?';
 }
 
 // Lista
@@ -544,8 +575,35 @@ function ensureYear(year) {
   }
   state.years[year] = {status: 'loading', days: {}, error: ''};
   return downloadYear(year)
-    .catch(err => { state.years[year] = {status: 'error', days: {}, error: err.message}; })
+    .catch(err => { state.years[year] = {status: 'error', days: {}, error: loadAdvice(err)}; })
     .finally(render);
+}
+
+function showMessage(box, ...content) {
+  box.classList.remove('is-past');
+  box.replaceChildren(...content);
+}
+
+// Una confirmación se retira sola: pegada abajo, taparía los días.
+function showDone(box, text) {
+  const message = el('p', {}, text);
+  showMessage(box, message);
+  setTimeout(() => { if (message.isConnected) box.classList.add('is-past'); }, 4000);
+}
+
+// Un error se queda hasta que se cierra o se reintenta.
+function showError(box, text, ...buttons) {
+  const close = el('button', {type: 'button'}, 'Entendido');
+  close.onclick = () => {
+    box.replaceChildren();
+    focusTop();
+  };
+  showMessage(box, el('p', {className: 'error'}, text), el('div', {className: 'actions'}, ...buttons, close));
+}
+
+// El botón pulsado desaparece con su aviso y el foco se perdería.
+function focusTop() {
+  $('update').focus({preventScroll: true});
 }
 
 // Vuelve a pedir los años abiertos, también los que fallaron.
@@ -553,27 +611,38 @@ async function refresh() {
   const button = $('update'), status = $('update-status');
   const hadFocus = button === document.activeElement || status.contains(document.activeElement);
   button.disabled = true;
-  status.replaceChildren(el('p', {}, 'Actualizando…'));
+  showMessage(status, el('p', {}, 'Actualizando…'));
   const results = await Promise.allSettled(Object.keys(state.years).map(downloadYear));
   render();
   button.disabled = false;
   if (results.every(({status}) => status === 'fulfilled')) {
-    status.replaceChildren(el('p', {}, 'Datos actualizados.'));
+    showDone(status, 'Datos actualizados.');
   } else {
-    const retry = el('button', {type: 'button', onclick: refresh}, 'Reintentar');
-    status.replaceChildren(el('p', {className: 'error'},
-      'No se han podido actualizar los datos. Se conservan los anteriores.'), retry);
+    showError(status, 'No se han podido actualizar los datos. Se conservan los anteriores.',
+      el('button', {type: 'button', onclick: refresh}, 'Reintentar'));
   }
   // Al desactivar el botón se pierde el foco; se devuelve si el usuario no lo ha movido.
   if (hadFocus && [button, document.body].includes(document.activeElement)) button.focus({preventScroll: true});
 }
 
 // Copia de seguridad
+function downloadFile(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], {type}));
+  el('a', {href: url, download: name}).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000); // revocarla en el acto puede cortar la descarga
+}
+
 function downloadMarks() {
   $('backup-status').replaceChildren();
-  const url = URL.createObjectURL(new Blob([exportMarks(store.loadMarks())], {type: 'application/json'}));
-  el('a', {href: url, download: `almanax-marcas-${today()}.json`}).click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000); // revocarla en el acto puede cortar la descarga
+  downloadFile(`almanax-marcas-${today()}.json`, exportMarks(store.loadMarks()), 'application/json');
+}
+
+function dropBackup() {
+  if (!confirm('¿Borrar la copia de las marcas ilegibles? Si no la has descargado, no podrás recuperarla.')) return;
+  store.dropBackup();
+  loadSaved();
+  render();
+  focusTop();
 }
 
 async function chooseBackup() {
@@ -585,19 +654,19 @@ async function chooseBackup() {
   try {
     marks = importMarks(await file.text());
   } catch {
-    status.replaceChildren(el('p', {className: 'error'}, `${BAD_BACKUP} No se ha cambiado nada.`));
+    showError(status, `${BAD_BACKUP} No se ha cambiado nada.`);
     return;
   }
   const current = Object.keys(store.loadMarks()).length;
   const incoming = Object.keys(marks).length;
-  if (!confirm(`Ahora tienes ${current} marcas. El archivo trae ${incoming}. ¿Sustituir las actuales?`)) return;
+  if (!confirm(importQuestion(current, incoming))) return;
   // Se contrasta con todos los años guardados, también los que aún no se han abierto.
   const days = Object.assign({}, ...YEARS.map(year =>
     state.years[year]?.status === 'ready' ? state.years[year].days : store.loadYear(year)));
   const checked = reconcile(marks, days);
   noteRemoved(checked.removed);
   setMarks(checked.marks);
-  status.replaceChildren(el('p', {}, 'Marcas importadas.'));
+  showDone(status, 'Marcas importadas.');
 }
 
 // Copiar
@@ -643,10 +712,19 @@ async function onNameClick({currentTarget: button}) {
   }, manual ? 8000 : 2000); // las instrucciones necesitan más tiempo que una confirmación
 }
 
+// Repinta en el acto; la promesa se cumple cuando el año está cargado o ha fallado.
 function goTo(year, month) {
   Object.assign(state, {year, month});
-  ensureYear(year);
+  const loaded = ensureYear(year);
   render();
+  return loaded;
+}
+
+// Hoy puede quedar muy abajo, y si hay que descargar el año no existe hasta que termina.
+async function showToday() {
+  const {year, month} = initialView(today());
+  await goTo(year, month);
+  document.querySelector('.is-today')?.scrollIntoView({block: 'nearest'});
 }
 
 function moveMonth(step) {
@@ -730,7 +808,7 @@ function renderLoad(years, loadingText, box, load) {
     box.focus(); // el botón desaparece y el foco se perdería
   };
   return [el('p', {className: 'error'},
-    `No se han podido cargar los datos de ${failed.join(' y ')}. Comprueba tu conexión.`), retry];
+    `No se han podido cargar los datos de ${failed.join(' y ')}. ${state.years[failed[0]].error}`), retry];
 }
 
 const RANGE_PROBLEMS = {
@@ -753,7 +831,7 @@ function renderList() {
     if (list.missing) {
       status.push(el('p', {}, `Faltan datos de ${countDays(list.missing)} de este rango: la lista no está completa.`));
     } else if (!rows.length) {
-      status.push(el('p', {}, 'No queda nada por comprar en estas fechas'));
+      status.push(el('p', {}, 'No queda nada por comprar en estas fechas.'));
     }
   }
   // Solo si cambia, para que un lector de pantalla no lo repita al marcar cada fila.
@@ -796,8 +874,21 @@ function renderName(name) {
 
 const STORAGE_WARNINGS = {
   unavailable: 'El navegador no permite guardar. Las marcas se perderán al cerrar la página.',
-  corrupt: 'No se han podido leer las marcas guardadas. Se ha conservado una copia en el almacenamiento del navegador.',
+  corrupt: 'No se han podido leer las marcas que tenías guardadas. Descarga la copia por si se puede reparar, '
+    + 'o importa un archivo de marcas que exportaras antes.',
+  blocked: 'No se han podido leer las marcas que tenías guardadas, y las nuevas no se están guardando porque no '
+    + 'caben junto a la copia de las antiguas. Descarga la copia y después descártala.',
 };
+
+// Mientras exista la copia se ofrece, aunque las marcas ilegibles sean de otra visita.
+function renderStorageWarning() {
+  const hasBackup = store.loadBackup() !== null;
+  const warning = hasBackup ? (store.savesMarks() ? 'corrupt' : 'blocked')
+    : store.problem === 'unavailable' ? 'unavailable' : '';
+  $('storage-warning').hidden = !warning;
+  setText($('storage-warning').querySelector('p'), STORAGE_WARNINGS[warning] ?? '');
+  $('storage-warning').querySelector('.actions').hidden = !hasBackup;
+}
 
 function renderNotice() {
   const dates = [...removedDates].sort().map(fullDate).join(', ');
@@ -805,11 +896,12 @@ function renderNotice() {
   close.onclick = () => {
     removedDates.clear();
     $('notice').hidden = true;
-    $('update').focus(); // el botón desaparece y el foco se perdería
+    focusTop();
   };
   $('notice').hidden = false;
   $('notice').replaceChildren(el('p', {},
-    `Se ha quitado la marca de estas fechas porque cambió el objeto o la cantidad: ${dates}`), close);
+    `Se ha quitado la marca de estas fechas porque cambió el objeto o la cantidad: ${dates}`),
+    el('div', {className: 'actions'}, close));
 }
 
 // Repintar sustituye las celdas y las filas: devuelve el foco al mismo control del mismo día u objeto.
@@ -828,8 +920,7 @@ function setText(node, text) {
 
 function render() {
   state.done = keepMarked(state.done, state.marks);
-  $('storage-warning').hidden = !store.problem;
-  setText($('storage-warning'), STORAGE_WARNINGS[store.problem] ?? '');
+  renderStorageWarning();
   for (const view of ['cal', 'list']) {
     $(`view-${view}`).hidden = view !== state.view;
     $(`tab-${view}`).ariaPressed = String(view === state.view);
@@ -878,9 +969,9 @@ function start() {
   $('import-file').onchange = chooseBackup;
   addEventListener('storage', ({key}) => {
     // Sin clave, la otra pestaña lo ha borrado todo.
-    if (![null, `${PREFIX}marks`, `${PREFIX}chars`].includes(key)) return;
+    if (![null, ...['marks', 'marks-backup', 'chars'].map(name => PREFIX + name)].includes(key)) return;
     loadSaved();
-    if (key !== `${PREFIX}marks`) confirmedChars = state.chars;
+    if (!key?.startsWith(`${PREFIX}marks`)) confirmedChars = state.chars;
     render();
   });
   // La página puede haber quedado abierta desde ayer: "Hoy" se vuelve a calcular.
@@ -904,13 +995,12 @@ function start() {
   $('prev').onclick = () => moveMonth(-1);
   $('next').onclick = () => moveMonth(1);
   $('year').onchange = () => goTo(Number($('year').value), state.month);
-  $('today').onclick = () => {
-    const {year, month} = initialView(today());
-    goTo(year, month);
-    document.querySelector('.is-today')?.scrollIntoView({block: 'nearest'}); // en el móvil puede quedar muy abajo
-  };
-  const {year, month} = initialView(today());
-  goTo(year, month);
+  $('today').onclick = showToday;
+  $('backup-download').onclick = () =>
+    downloadFile(`almanax-marcas-ilegibles-${today()}.txt`, store.loadBackup(), 'text/plain');
+  $('backup-drop').onclick = dropBackup;
+  history.scrollRestoration = 'manual'; // al recargar, el navegador volvería a donde se estaba y no a hoy
+  showToday();
 }
 
 // Pruebas
@@ -996,6 +1086,17 @@ test('fetchYear: 404 es vacío, 500 es error', async () => {
   eq(await fetchYear(2027, async () => reply(404, {})), {});
   let failed = false; await fetchYear(2027, async () => reply(500, {})).catch(() => failed = true); ok(failed);
 });
+test('loadAdvice solo señala la conexión si la petición no llegó', async () => {
+  const advice = fetchFn => fetchYear(2027, fetchFn).catch(loadAdvice);
+  ok(/tu conexión\. Si/.test(await advice(async () => { throw new TypeError('Failed to fetch'); })));
+  for (const bad of [reply(500, {}), reply(200, {}), {...reply(200), json: async () => JSON.parse('<')}]) {
+    ok(/no de tu conexión/.test(await advice(async () => bad)));
+  }
+});
+test('importQuestion en singular y plural', () => {
+  eq(importQuestion(1, 2), 'Ahora tienes 1 marca y el archivo trae 2. ¿Sustituir lo que tienes por lo del archivo?');
+  eq(importQuestion(0, 1), 'Ahora tienes 0 marcas y el archivo trae 1. ¿Sustituir lo que tienes por lo del archivo?');
+});
 test('mergeYear no pierde fechas antiguas', () => {
   const old = normalizeDays([apiDay('2027-01-01', 1, 1), apiDay('2027-01-02', 2, 2)]);
   const m = mergeYear(old, normalizeDays([apiDay('2027-01-01', 9, 9)]));
@@ -1035,6 +1136,25 @@ test('marcas corruptas: no se pisan mientras falle la copia', () => {
   st.saveMarks(one); eq(s.m[P + 'marks'], '{roto'); eq(st.loadMarks(), one); eq(st.problem, 'corrupt');
   s.setItem = save;
   st.saveMarks(two); eq(s.m[P + 'marks-backup'], '{roto'); eq(JSON.parse(s.m[P + 'marks']), two); eq(st.loadMarks(), two);
+});
+test('copia de marcas ilegibles: se lee en otra sesión y se descarta', () => {
+  const s = memStorage({[P + 'marks']: '{roto'}), one = {'2026-01-01': {id: 1, qty: 1}};
+  eq(createStore(() => s).loadBackup(), null);
+  const first = createStore(() => s); first.loadMarks(); first.saveMarks(one); ok(first.savesMarks());
+  const later = createStore(() => s); eq(later.loadMarks(), one); eq(later.loadBackup(), '{roto');
+  later.dropBackup(); eq(later.loadBackup(), null); eq(later.problem, ''); eq(later.loadMarks(), one);
+});
+test('descartar la copia sin marcas nuevas no la vuelve a crear', () => {
+  const s = memStorage({[P + 'marks']: '{roto'}), st = createStore(() => s);
+  st.loadMarks(); st.dropBackup(); eq(st.loadMarks(), {}); eq(st.loadBackup(), null); eq(s.m[P + 'marks'], '{}');
+});
+test('la copia no cabe: se avisa, y al descartarla se guardan las marcas', () => {
+  const s = memStorage({[P + 'marks']: '{roto'}), save = s.setItem, st = createStore(() => s);
+  s.setItem = (k, v) => { if (k === P + 'marks-backup') throw new Error('lleno'); save(k, v); };
+  const one = {'2026-01-01': {id: 1, qty: 1}};
+  st.loadMarks(); eq(st.savesMarks(), false); eq(st.loadBackup(), '{roto');
+  st.saveMarks(one); st.dropBackup();
+  ok(st.savesMarks()); eq(JSON.parse(s.m[P + 'marks']), one); eq(st.loadBackup(), null);
 });
 test('almacenamiento que lanza: sigue en memoria', () => {
   const st = createStore(() => { throw new Error('denegado'); });
