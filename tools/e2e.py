@@ -148,7 +148,7 @@ def check_calendar(b):
 
 
 def check_month_menu(b):
-    """El título del mes abre la lista de meses del año y salta al elegido."""
+    """El mes y el año del título abren cada uno su lista y saltan al elegido."""
     b.block_api(True)
     seed(b)
     choose_year(b, 2027)
@@ -168,11 +168,18 @@ def check_month_menu(b):
     b.click("#today")
     equal(b.eval("document.querySelector('#month').value === String(state.month)"), True, "la lista sigue a «Hoy»")
 
+    equal(b.eval("[...document.querySelectorAll('select')].map(s => [s.id, s.getAttribute('aria-label')])"),
+          [["month", "Ir al mes"], ["year", "Ir al año"]], "un solo selector de mes y otro de año, con nombre")
+    equal(b.eval("[...document.querySelectorAll('#year option')].map(o => o.textContent)"), ["2026", "2027"], "años")
+
+    choose_year(b, 2026)
     choose_month(b, 4)
-    b.eval("document.querySelector('#month').focus()")
-    b.key("ArrowDown")
-    b.wait("/^mayo/i.test(document.querySelector('#month-title').textContent)")
-    equal(b.eval("document.activeElement.id"), "month", "el foco no se pierde al cambiar con el teclado")
+    for name, title in (("month", "Mayo 2026"), ("year", "Mayo 2027")):
+        b.eval(f"document.querySelector('#{name}').focus()")
+        equal(b.eval(f"getComputedStyle(document.querySelector('.pick.{name}')).outlineStyle"), "solid", f"foco de {name}")
+        b.key("ArrowDown")
+        b.wait(f"document.querySelector('#month-title').textContent === '{title}'")
+        equal(b.eval("document.activeElement.id"), name, "el foco no se pierde al cambiar con el teclado")
 
     for scheme in ("light", "dark"):
         b.scheme(scheme)
@@ -182,28 +189,31 @@ def check_month_menu(b):
             widths = set()
             for month in (5, 9):  # el nombre más corto y el más largo
                 choose_month(b, month)
-                state = b.eval("""(() => {
-                    const box = document.querySelector('.month').getBoundingClientRect();
+                boxes = b.eval("""['month', 'year'].map(id => {
+                    const pick = document.querySelector('.pick.' + id), box = pick.getBoundingClientRect();
                     const range = document.createRange();
-                    range.selectNodeContents(document.querySelector('#month-name'));
+                    range.selectNodeContents(pick);
                     const words = range.getBoundingClientRect();
-                    const year = document.querySelector('#month-year').getBoundingClientRect();
                     const at = x => document.elementFromPoint(x, (box.top + box.bottom) / 2)?.id;
-                    return {width: box.width, tall: box.height >= 44, hits: [at(words.left + 2), at(box.right - 4)],
-                        year: [year.left >= box.right, year.top < box.bottom && year.bottom > box.top,
-                            at((year.left + year.right) / 2) !== 'month'],
+                    return {left: box.left, right: box.right, top: box.top, tall: box.height >= 44,
+                        hits: [at(box.left + 2), at(words.left + 2), at(box.right - 4)],
                         fits: words.left >= box.left && words.right <= box.right - 24 && words.height < 40,
-                        cursor: getComputedStyle(document.querySelector('#month')).cursor}; })()""")
-                widths.add(state.pop("width"))
-                equal(state, {"tall": True, "hits": ["month", "month"], "year": [True, True, True], "fits": True, "cursor": "pointer"},
-                      f"título del mes {month} a {where}")
+                        cursor: getComputedStyle(document.querySelector('#' + id)).cursor}; })""")
+                equal(boxes[0]["top"], boxes[1]["top"], f"mes y año en la misma línea a {where}")
+                equal(boxes[0]["right"] < boxes[1]["left"], True, f"mes y año separados a {where}")
+                widths.add(tuple(box.pop("right") - box.pop("left") for box in boxes))
+                for name, box in zip(("month", "year"), boxes):
+                    del box["top"]
+                    equal(box, {"tall": True, "hits": [name] * 3, "fits": True, "cursor": "pointer"},
+                          f"{name} del título en el mes {month} a {where}")
             equal(len(widths), 1, f"ancho constante a {where}")
             equal(b.eval("document.documentElement.scrollWidth <= innerWidth"), True, f"sin desbordar a {where}")
             b.screenshot(SHOTS / f"mes-{width}-{scheme}.png")
-    b.click("#month-year")
-    equal(b.eval("document.querySelector('#month').matches(':open')"), False, "el año no abre la lista")
-    b.click("#month")
-    b.wait("document.querySelector('#month').matches(':open')")
+    for name in ("month", "year"):
+        b.click(f"#{name}")
+        b.wait(f"document.querySelector('#{name}').matches(':open')")
+        b.key("Escape")
+        b.wait(f"!document.querySelector('#{name}').matches(':open')")
 
 
 def open_month(b, year, month):

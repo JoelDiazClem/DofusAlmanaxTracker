@@ -83,26 +83,28 @@ h1 { font-size: 1.25rem; }
 footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size: .875rem; }
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0; }
-/* El mes del título es el botón de su lista: un select transparente encima deja el encabezado intacto. */
-.title { position: relative; --month-width: 12.5rem; } /* Ancho fijo: los botones no saltan al cambiar de mes. */
+/* El mes y el año del título son los botones de sus listas: un select transparente encima deja el encabezado intacto. */
+.title { position: relative; --month-width: 12.5rem; --year-width: 6.75rem; } /* Ancho fijo: los botones no saltan al cambiar de mes. */
 #month-title { display: flex; align-items: center; gap: 10px; font-size: 1.5rem; }
-.month {
+.pick {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  width: var(--month-width);
   min-height: 44px;
   padding: 0 14px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--surface);
 }
-.month::after { content: ""; width: 9px; height: 9px; margin-top: -5px; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.title:has(#month:hover) .month { border-color: var(--text); text-decoration: underline; }
-.title:has(#month:focus-visible) .month { outline: 2px solid var(--accent); outline-offset: 2px; }
-#month { position: absolute; top: 0; left: 0; width: var(--month-width); height: 100%; opacity: 0; text-transform: capitalize; }
+.month { width: var(--month-width); }
+.year { width: var(--year-width); }
+.pick::after { content: ""; width: 9px; height: 9px; margin-top: -5px; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.title:has(#month:hover) .month, .title:has(#year:hover) .year { border-color: var(--text); text-decoration: underline; }
+.title:has(#month:focus-visible) .month, .title:has(#year:focus-visible) .year { outline: 2px solid var(--accent); outline-offset: 2px; }
+.title select { position: absolute; top: 0; height: 100%; opacity: 0; }
+#month { left: 0; width: var(--month-width); text-transform: capitalize; }
+#year { left: calc(var(--month-width) + 10px); width: var(--year-width); }
 .field { display: flex; align-items: center; gap: 8px; min-height: 44px; }
-.year { margin-left: auto; }
 #mark-month { min-width: 13rem; } /* Cabe el texto más largo: nada salta al cambiar entre marcar y desmarcar. */
 #chars { width: 5.5rem; cursor: text; }
 #chars-hint { margin-right: 16px; color: var(--muted); font-size: .875rem; }
@@ -241,8 +243,8 @@ img.is-missing { visibility: hidden; }
   .weekday { position: static; width: auto; height: auto; clip-path: none; font-size: 1.125rem; font-weight: 600; }
 }
 @media (max-width: 599px) {
-  .title { order: -1; width: 100%; }
-  .year { margin-left: 0; }
+  .title { order: -1; width: 100%; --year-width: 6rem; --month-width: min(12.5rem, 100% - var(--year-width) - 10px); }
+  .pick { padding: 0 10px; } /* «Septiembre» y el año caben juntos a 320 px. */
   .backup { justify-content: flex-start; }
   #grid { grid-template-columns: minmax(0, 1fr); }
 }
@@ -278,13 +280,13 @@ img.is-missing { visibility: hidden; }
     <div class="toolbar">
       <button type="button" id="prev">Anterior</button>
       <div class="title">
-        <h2 id="month-title" aria-live="polite" aria-atomic="true"><span id="month-name" class="month"></span> <span id="month-year"></span></h2>
+        <h2 id="month-title" aria-live="polite" aria-atomic="true"><span id="month-name" class="pick month"></span> <span id="month-year" class="pick year"></span></h2>
         <select id="month" aria-label="Ir al mes"></select>
+        <select id="year" aria-label="Ir al año"></select>
       </div>
       <button type="button" id="next">Siguiente</button>
       <button type="button" id="today">Hoy</button>
       <button type="button" id="mark-month" disabled>Marcar todo el mes</button>
-      <label class="field year">Año <select id="year"></select></label>
     </div>
     <div id="status" role="status" tabindex="-1"></div>
     <div id="weekdays" aria-hidden="true"></div>
