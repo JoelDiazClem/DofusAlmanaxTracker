@@ -197,6 +197,14 @@ class Browser:
         self._send("Input.dispatchKeyEvent", type="keyDown", text=text, **common)
         self._send("Input.dispatchKeyEvent", type="keyUp", **common)
 
+    def edit(self, command):
+        """Ctrl+C o Ctrl+V de verdad: command es "copy" o "paste"."""
+        letter = {"copy": "c", "paste": "v"}[command]
+        common = {"key": letter, "code": f"Key{letter.upper()}", "windowsVirtualKeyCode": ord(letter.upper()),
+                  "modifiers": 2}
+        self._send("Input.dispatchKeyEvent", type="rawKeyDown", commands=[command], **common)
+        self._send("Input.dispatchKeyEvent", type="keyUp", **common)
+
     def viewport(self, width, height):
         # Con mobile=True el ancho de la ventana crecería con el contenido y taparía desbordamientos.
         self._send("Emulation.setDeviceMetricsOverride",

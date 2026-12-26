@@ -43,7 +43,7 @@ body {
 button, select, label:has(input, select), input[type="checkbox"] { cursor: pointer; }
 button:disabled, input:disabled, label:has(:disabled) { cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button, select {
+button, select, input[type="number"] {
   min-height: 44px; /* Tamaño cómodo para el dedo. */
   padding: 0 14px;
   border: 1px solid var(--line);
@@ -53,7 +53,7 @@ button, select {
   font: inherit;
 }
 /* El único movimiento es la respuesta al puntero. */
-button:hover:enabled, select:hover { border-color: var(--text); text-decoration: underline; }
+button:hover:enabled, select:hover, input[type="number"]:hover { border-color: var(--text); text-decoration: underline; }
 button:active:enabled { background: var(--bg); }
 button:disabled { border-style: dashed; color: var(--muted); }
 
@@ -66,11 +66,19 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0; }
 #month-title { min-width: 12.5rem; font-size: 1.5rem; text-align: center; } /* Ancho fijo: los botones no saltan al cambiar de mes. */
 #month-title::first-letter { text-transform: uppercase; }
-.year { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-left: auto; }
+.field { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.year { margin-left: auto; }
+#chars { width: 5.5rem; cursor: text; }
+#chars-hint { margin-right: 16px; color: var(--muted); font-size: .875rem; }
+#update-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#update-status p { margin: 0; }
 
 #status:not(:empty) { padding: 32px 0; }
 #status p { margin: 0 0 12px; }
-#status .error { color: var(--warn); }
+.error, #storage-warning { color: var(--warn); }
+/* Avisos con el mismo borde y radio que las celdas: son parte de la hoja. */
+#storage-warning, #notice { margin: 16px 0; padding: 12px; border: 1px solid; border-radius: 4px; background: var(--surface); }
+#notice p { margin: 0 0 12px; }
 
 #weekdays, #grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 #weekdays { margin-bottom: 6px; color: var(--muted); font-size: .875rem; }
@@ -102,8 +110,15 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
   line-height: 1.25;
   text-align: left;
   overflow-wrap: anywhere;
+  user-select: text; /* Para poder dejarlo seleccionado si no se puede copiar. */
+  text-decoration: underline var(--line); /* Sin borde, el subrayado dice que se puede pulsar. */
+  text-underline-offset: 3px;
 }
-.name:disabled { color: var(--text); }
+/* Comprado se apaga y se tacha: lo pendiente queda a la vista sin depender del color. */
+.is-bought .name, .is-bought .qty { color: var(--muted); }
+.is-bought .name, .is-bought .name:hover:enabled { text-decoration-line: line-through; }
+/* Tapa el icono un momento en vez de abrir hueco, para que la rejilla no salte. */
+.copied { grid-row: 1; grid-column: 1 / -1; justify-self: end; z-index: 1; padding: 4px; background: var(--surface); font-size: .8125rem; }
 .qty { grid-area: qty; font-size: 1.5rem; font-weight: 700; line-height: 1.2; } /* La cantidad es el dato que se viene a buscar. */
 .type { grid-area: type; color: var(--muted); font-size: .8125rem; }
 .buy { grid-area: buy; display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: .875rem; }
@@ -119,6 +134,7 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
   .day:has(.no-data) { padding-top: 8px; }
   .no-data { grid-column: 1 / -1; }
   .name { font-size: 1rem; }
+  .copied { grid-column: 1 / 3; } /* La casilla está en esta fila y no se tapa. */
   .weekday { position: static; width: auto; height: auto; clip-path: none; }
 }
 @media (max-width: 599px) {
@@ -130,17 +146,23 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
 <body>
 <header>
   <h1>Almanax Tracker</h1>
+  <div class="toolbar">
+    <label class="field">Personajes <input type="number" id="chars" min="1" max="999" aria-describedby="chars-hint"></label>
+    <span id="chars-hint">Cambiar el número no desmarca lo ya comprado.</span>
+    <button type="button" id="update">Actualizar datos</button>
+    <div id="update-status" role="status"></div>
+  </div>
 </header>
 <main>
-  <p id="storage-warning" hidden></p>
-  <div id="notice" hidden></div>
+  <p id="storage-warning" role="alert" hidden></p>
+  <div id="notice" role="status" hidden></div>
   <section id="view-cal" aria-labelledby="month-title">
     <div class="toolbar">
       <button type="button" id="prev">Anterior</button>
       <h2 id="month-title" aria-live="polite"></h2>
       <button type="button" id="next">Siguiente</button>
       <button type="button" id="today">Hoy</button>
-      <label class="year">Año <select id="year"></select></label>
+      <label class="field year">Año <select id="year"></select></label>
     </div>
     <div id="status" role="status" tabindex="-1"></div>
     <div id="weekdays" aria-hidden="true"></div>
@@ -389,6 +411,7 @@ const $ = id => document.getElementById(id);
 const store = createStore(() => localStorage);
 const state = {view: 'cal', year: 0, month: 0, chars: 1, marks: {}, years: {}, done: {}, from: '', to: ''};
 const yearLoads = {}; // peticiones en curso, para no repetirlas
+const removedDates = new Set(); // marcas quitadas que el usuario aún no ha dado por vistas
 
 const formatDate = (options) => {
   const format = new Intl.DateTimeFormat('es', options);
@@ -397,6 +420,7 @@ const formatDate = (options) => {
 const monthName = formatDate({month: 'long', year: 'numeric'});
 const weekdayShort = formatDate({weekday: 'short'});
 const dayAndMonth = formatDate({day: 'numeric', month: 'long'});
+const fullDate = formatDate({day: 'numeric', month: 'long', year: 'numeric'});
 
 // Se calcula en cada llamada: la página puede quedar abierta de un día para otro.
 function today() {
@@ -409,21 +433,107 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+// Guarda las marcas y repinta. Para cambiarlas se parte de store.loadMarks(), que incluye
+// lo que haya marcado otra pestaña aunque su aviso no haya llegado.
+function setMarks(marks) {
+  state.marks = marks;
+  store.saveMarks(marks);
+  render();
+}
+
+function setYearDays(year, days) {
+  state.years[year] = {status: 'ready', days, error: ''};
+  const {marks, removed} = reconcile(store.loadMarks(), days);
+  state.marks = marks;
+  if (!removed.length) return;
+  store.saveMarks(marks);
+  removed.forEach(date => removedDates.add(date));
+  renderNotice();
+}
+
+// Rechaza si falla y deja el estado del año como estaba.
+function downloadYear(year) {
+  yearLoads[year] ??= updateYear(year, store)
+    .then(days => setYearDays(year, days))
+    .finally(() => { delete yearLoads[year]; });
+  return yearLoads[year];
+}
+
 // Deja el estado del año al día sin esperar si está guardado; si hay que descargarlo, repinta al terminar.
 function ensureYear(year) {
   if (state.years[year]?.status === 'ready') return Promise.resolve();
-  if (yearLoads[year]) return yearLoads[year];
   const saved = store.loadYear(year);
   if (saved) {
-    state.years[year] = {status: 'ready', days: saved, error: ''};
+    setYearDays(year, saved);
     return Promise.resolve();
   }
   state.years[year] = {status: 'loading', days: {}, error: ''};
-  yearLoads[year] = updateYear(year, store)
-    .then(days => { state.years[year] = {status: 'ready', days, error: ''}; })
+  return downloadYear(year)
     .catch(err => { state.years[year] = {status: 'error', days: {}, error: err.message}; })
-    .finally(() => { delete yearLoads[year]; render(); });
-  return yearLoads[year];
+    .finally(render);
+}
+
+// Vuelve a pedir los años abiertos, también los que fallaron.
+async function refresh() {
+  const button = $('update'), status = $('update-status');
+  const hadFocus = button === document.activeElement || status.contains(document.activeElement);
+  button.disabled = true;
+  status.replaceChildren(el('p', {}, 'Actualizando…'));
+  const results = await Promise.allSettled(Object.keys(state.years).map(downloadYear));
+  render();
+  button.disabled = false;
+  if (results.every(({status}) => status === 'fulfilled')) {
+    status.replaceChildren(el('p', {}, 'Datos actualizados.'));
+  } else {
+    const retry = el('button', {type: 'button', onclick: refresh}, 'Reintentar');
+    status.replaceChildren(el('p', {className: 'error'},
+      'No se han podido actualizar los datos. Se conservan los anteriores.'), retry);
+  }
+  // Al desactivar el botón se pierde el foco; se devuelve si el usuario no lo ha movido.
+  if (hadFocus && [button, document.body].includes(document.activeElement)) button.focus({preventScroll: true});
+}
+
+// Copiar
+// Devuelve cómo se copió. Con 'manual' no se ha podido y el texto de `element` queda seleccionado.
+async function copyName(text, element) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return 'api';
+  } catch { /* sin permiso o sin API: se prueba lo siguiente */ }
+  if (copyWithTextarea(text)) return 'fallback';
+  getSelection().selectAllChildren(element);
+  return 'manual';
+}
+
+function copyWithTextarea(text) {
+  const focused = document.activeElement;
+  const area = el('textarea', {value: text, readOnly: true, className: 'sr-only'});
+  document.body.append(area);
+  area.select();
+  try {
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    area.remove();
+    focused?.focus({preventScroll: true});
+  }
+}
+
+let copyNote, copyTimer;
+
+async function onNameClick({currentTarget: button}) {
+  const manual = await copyName(button.textContent, button) === 'manual';
+  const message = manual ? 'Pulsa Ctrl+C para copiar' : 'Copiado';
+  clearTimeout(copyTimer);
+  copyNote?.remove();
+  copyNote = el('span', {className: 'copied'}, message);
+  button.after(copyNote);
+  $('live').textContent = message;
+  copyTimer = setTimeout(() => {
+    copyNote.remove();
+    $('live').textContent = '';
+  }, manual ? 8000 : 2000); // las instrucciones necesitan más tiempo que una confirmación
 }
 
 function goTo(year, month) {
@@ -461,11 +571,13 @@ function renderDay(date, day) {
     cell.append(el('p', {className: 'no-data'}, 'Sin datos todavía'));
     return cell;
   }
-  const bought = el('input', {type: 'checkbox', className: 'bought', checked: Boolean(state.marks[date]), disabled: true});
+  const bought = el('input', {type: 'checkbox', className: 'bought', checked: Boolean(state.marks[date])});
   bought.setAttribute('aria-label', `Comprado, ${dayAndMonth(date)}`);
+  bought.onchange = () => setMarks(setMark(store.loadMarks(), day, bought.checked));
+  cell.classList.toggle('is-bought', bought.checked);
   cell.append(
     renderIcon(day.icon),
-    el('button', {type: 'button', className: 'name', disabled: true}, day.name),
+    el('button', {type: 'button', className: 'name', title: 'Copiar nombre', onclick: onNameClick}, day.name),
     el('span', {className: 'qty'}, `×${day.qty * state.chars}`),
     el('span', {className: 'type'}, typeLabel(day.subtype)),
     el('label', {className: 'buy'}, bought, 'Comprado'));
@@ -484,21 +596,73 @@ function renderStatus({status}) {
     `No se han podido cargar los datos de ${state.year}. Comprueba tu conexión.`), retry];
 }
 
+const STORAGE_WARNINGS = {
+  unavailable: 'El navegador no permite guardar. Las marcas se perderán al cerrar la página.',
+  corrupt: 'No se han podido leer las marcas guardadas. Se ha conservado una copia en el almacenamiento del navegador.',
+};
+
+function renderNotice() {
+  const dates = [...removedDates].sort().map(fullDate).join(', ');
+  const close = el('button', {type: 'button'}, 'Entendido');
+  close.onclick = () => {
+    removedDates.clear();
+    $('notice').hidden = true;
+    $('update').focus(); // el botón desaparece y el foco se perdería
+  };
+  $('notice').hidden = false;
+  $('notice').replaceChildren(el('p', {},
+    `Se ha quitado la marca de estas fechas porque cambió el objeto o la cantidad: ${dates}`), close);
+}
+
+// Repintar sustituye las celdas: devuelve el foco al mismo control del mismo día.
+function keepingDayFocus(paint) {
+  const {activeElement} = document, date = activeElement?.closest('.day')?.dataset.date;
+  paint();
+  if (date) document.querySelector(`.day[data-date="${date}"] .${activeElement.className}`)?.focus({preventScroll: true});
+}
+
+// Solo escribe si cambia, para que un lector de pantalla no lo repita en cada repintado.
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
 function render() {
   const entry = state.years[state.year], ready = entry.status === 'ready';
-  $('month-title').textContent = monthName(ymd(new Date(state.year, state.month, 1)));
+  $('storage-warning').hidden = !store.problem;
+  setText($('storage-warning'), STORAGE_WARNINGS[store.problem] ?? '');
+  setText($('month-title'), monthName(ymd(new Date(state.year, state.month, 1))));
   $('year').value = state.year;
   $('prev').disabled = state.year === YEARS[0] && state.month === 0;
   $('next').disabled = state.year === YEARS[YEARS.length - 1] && state.month === 11;
   $('status').replaceChildren(...renderStatus(entry));
   $('weekdays').hidden = !ready;
-  $('grid').replaceChildren(...(ready ? monthGrid(state.year, state.month) : []).map(date =>
-    date ? renderDay(date, entry.days[date]) : el('li', {className: 'blank', ariaHidden: 'true'})));
+  keepingDayFocus(() => $('grid').replaceChildren(...(ready ? monthGrid(state.year, state.month) : []).map(date =>
+    date ? renderDay(date, entry.days[date]) : el('li', {className: 'blank', ariaHidden: 'true'}))));
+}
+
+function loadSaved() {
+  state.marks = store.loadMarks();
+  state.chars = store.loadChars();
+  $('chars').value = state.chars;
 }
 
 function start() {
-  state.marks = store.loadMarks();
-  state.chars = store.loadChars();
+  loadSaved();
+  $('chars').oninput = () => {
+    state.chars = parseCharacters($('chars').value, state.chars);
+    store.saveChars(state.chars);
+    render();
+  };
+  $('chars').onchange = () => { $('chars').value = state.chars; };
+  $('update').onclick = refresh;
+  addEventListener('storage', ({key}) => {
+    // Sin clave, la otra pestaña lo ha borrado todo.
+    if (![null, `${PREFIX}marks`, `${PREFIX}chars`].includes(key)) return;
+    loadSaved();
+    render();
+  });
+  // La página puede haber quedado abierta desde ayer: "Hoy" se vuelve a calcular.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
   $('year').append(...YEARS.map(year => el('option', {value: year}, String(year))));
   $('weekdays').append(...monthGrid(2027, 1).slice(0, 7).map(date => el('span', {}, weekdayShort(date))));
   $('prev').onclick = () => moveMonth(-1);
