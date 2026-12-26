@@ -16,6 +16,11 @@
   --line: #7d796d;
   --accent: #7a4b00;
   --warn: #8a1c1c;
+  /* Una franja por categoría (fondo y texto): se distinguen sin usar el ocre de hoy ni el rojo de error. */
+  --equip-bg: #a6c8f5; --equip-text: #0b3566;
+  --consum-bg: #fbd3e6; --consum-text: #6b0f47;
+  --resource-bg: #c3e394; --resource-text: #27430a;
+  --other-bg: #e2dfd6; --other-text: #3d3a33;
 }
 @media (prefers-color-scheme: dark) {
   :root { /* Mismo carácter en oscuro, con texto AA. */
@@ -26,6 +31,10 @@
     --line: #807c72;
     --accent: #f0b54a;
     --warn: #ff9d94;
+    --equip-bg: #14305a; --equip-text: #cfe2ff;
+    --consum-bg: #7c2e48; --consum-text: #ffd3ea;
+    --resource-bg: #3b5214; --resource-text: #dcf2b4;
+    --other-bg: #3a3833; --other-text: #dedbd2;
   }
 }
 
@@ -138,7 +147,12 @@ img.is-missing { visibility: hidden; }
 /* Tapa el icono un momento en vez de abrir hueco, para que la rejilla no salte. */
 .copied { grid-row: 1; grid-column: 1 / -1; justify-self: end; z-index: 1; padding: 4px; background: var(--surface); font-size: .8125rem; }
 .qty { grid-area: qty; font-size: 1.5rem; font-weight: 700; line-height: 1.2; } /* La cantidad es el dato que se viene a buscar. */
-.type { grid-area: type; color: var(--muted); font-size: .8125rem; }
+.type { grid-area: type; padding: 1px 6px; border-radius: 2px; background: var(--type-bg); color: var(--type-text); font-size: .8125rem; }
+.type-equipment { --type-bg: var(--equip-bg); --type-text: var(--equip-text); }
+.type-consumables { --type-bg: var(--consum-bg); --type-text: var(--consum-text); }
+.type-resources { --type-bg: var(--resource-bg); --type-text: var(--resource-text); }
+.type-other { --type-bg: var(--other-bg); --type-text: var(--other-text); }
+.is-adjacent .type { background: color-mix(in srgb, var(--type-bg) 50%, var(--bg)); }
 .buy { grid-area: buy; display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: .875rem; }
 .bought { width: 20px; height: 20px; margin: 0; accent-color: var(--text); } /* El acento se reserva para hoy y el foco. */
 .no-data { grid-area: name; margin: 0; padding-bottom: 8px; color: var(--muted); font-size: .875rem; }
@@ -312,6 +326,10 @@ const TYPE_LABELS = {equipment: 'Equipable', consumables: 'Consumible', resource
 
 function typeLabel(subtype) {
   return TYPE_LABELS[subtype] || 'Otro';
+}
+
+function typeClass(subtype) {
+  return `type type-${TYPE_LABELS[subtype] ? subtype : 'other'}`;
 }
 
 function normalizeDays(list) {
@@ -817,7 +835,7 @@ function renderDay(date) {
     renderIcon(day.icon),
     renderName(day.name),
     el('span', {className: 'qty'}, `×${day.qty * state.chars}`),
-    el('span', {className: 'type'}, typeLabel(day.subtype)),
+    el('span', {className: typeClass(day.subtype)}, typeLabel(day.subtype)),
     el('label', {className: 'buy'}, bought, 'Comprado'));
   return cell;
 }
@@ -886,7 +904,7 @@ function renderRow({id, name, subtype, icon, total, dates, done}, days) {
     el('label', {className: 'buy'}, bought, 'Comprado'),
     renderIcon(icon),
     renderName(name),
-    el('span', {className: 'type'}, typeLabel(subtype)),
+    el('span', {className: typeClass(subtype)}, typeLabel(subtype)),
     el('span', {className: 'qty'}, `×${total}`),
     el('span', {className: 'days'}, countDays(dates.length)));
   row.dataset.id = id;
@@ -1116,6 +1134,8 @@ const reply = (status, body) => ({ok: status === 200, status, json: async () => 
 
 test('typeLabel', () => eq(['equipment','consumables','resources','quest'].map(typeLabel),
   ['Equipable','Consumible','Recurso','Otro']));
+test('typeClass', () => eq(['equipment','consumables','resources','quest'].map(typeClass),
+  ['type type-equipment','type type-consumables','type type-resources','type type-other']));
 test('normalizeDays convierte e ignora lo incompleto', () => {
   eq(normalizeDays([apiDay('2026-01-01', 5, 3), {date: '2026-01-02'}]),
     {'2026-01-01': {date: '2026-01-01', id: 5, name: 'Objeto 5', subtype: 'resources', icon: 'i5.png', qty: 3}});
