@@ -167,6 +167,10 @@ class Browser:
             self._errors.append(" ".join(
                 str(arg.get("value", arg.get("description", ""))) for arg in params["args"]))
 
+    def before_load(self, js):
+        """Ejecuta `js` en cada página que se abra, antes que sus propios scripts."""
+        self._send("Page.addScriptToEvaluateOnNewDocument", source=js)
+
     def open(self, url):
         self._loaded = False
         self._send("Page.navigate", url=url)

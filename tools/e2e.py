@@ -46,7 +46,9 @@ def seed(b, extra={}):
     """Guarda datos sintéticos y abre la aplicación. `extra` añade o sustituye claves, sin prefijo."""
     values = {f"year:{year}": days for year, days in synthetic_years().items()}
     # Objetos ya comprobados: sin esto se pedirían sus nombres al abrir.
-    values |= {"names-2": {item: None for item in (1, 2, 3, 5)}} | extra
+    values |= {"names-2": {item: None for item in (1, 2, 3, 5)}}
+    # Años nuevos ya buscados hoy: sin esto se pediría 2028 al abrir.
+    values |= {"years-checked": datetime.date.today().isoformat()} | extra
     # Con ?test la aplicación no arranca, así que no pide nada ni pisa lo sembrado.
     b.open(URL + "?test")
     for key, value in values.items():
@@ -435,6 +437,117 @@ def check_mark_month(b):
     b.eval("fail()")
     b.wait("document.querySelector('#status .error')")
     equal(b.eval(off), True, "mes con error")
+
+
+
+def check_new_years(b):
+    """Un año posterior aparece en toda la aplicación en cuanto la API lo publica."""
+    b.viewport(1280, 800)
+    # La API de mentira lee sus respuestas de localStorage: por año, sus días, "falla", "sin red" o "cuelga".
+    b.before_load("""window.asked = []; window.fetch = async url => {
+        asked.push(url);
+        const answers = JSON.parse(localStorage.getItem('api') || '{}');
+        if (url.includes('/items/')) return new Response(JSON.stringify(
+            {items: [{ankama_id: 1, name: 'Anillo'}, {ankama_id: 77, name: 'Nombre actual'}]}));
+        const answer = answers[/from]=(\\d+)/.exec(url)[1]];
+        if (answer === 'cuelga') return new Promise(() => {});
+        if (answer === 'sin red') throw new TypeError('x');
+        if (answer === 'falla') return new Response('{}', {status: 500});
+        return answer ? new Response(JSON.stringify(answer)) : new Response('{}', {status: 404}); };""")
+
+    def days(first, last, item=77):
+        return [{"date": date, "tribute": {"quantity": 2, "item": {"ankama_id": item, "name": "Nombre viejo",
+                 "subtype": "resources"}}} for date in dates_between(first, last)]
+
+    def reopen(answers, extra):
+        b.open(URL + "?test")
+        b.eval(f"localStorage.clear(); localStorage.setItem('api', {json.dumps(json.dumps(answers))})")
+        seed(b, extra)
+
+    def probed():
+        return b.eval("asked.filter(url => url.includes('almanax?')).map(url => /from]=(\\d+)/.exec(url)[1])")
+
+    settled = "yearsLoad === null"
+    options = "[...document.querySelectorAll('#year option')].map(o => o.textContent)"
+    checked = "localStorage.getItem('almanax-tracker:years-checked')"
+    today = datetime.date.today().isoformat()
+    yesterday = {"years-checked": "2026-01-01"}
+
+    # Sin publicar: se pregunta una vez al día, no en cada visita ni en cada clic.
+    reopen({}, yesterday)
+    b.wait(settled)
+    equal([probed(), b.eval(options), b.eval(checked)], [["2028"], ["2026", "2027"], today], "2028 sin publicar")
+    b.open(URL)
+    b.click("#next")
+    b.eval("document.dispatchEvent(new Event('visibilitychange'))")
+    equal(probed(), [], "sin repetir la pregunta el mismo día")
+
+    # Si falla no molesta, y se vuelve a intentar en la próxima visita.
+    for answer in ("falla", "sin red", "cuelga"):
+        reopen({"2028": answer}, yesterday)
+        if answer != "cuelga":
+            b.wait(settled)
+        b.click("#next")
+        b.eval("document.dispatchEvent(new Event('visibilitychange'))")
+        equal([probed(), b.eval(options), b.eval(checked)], [["2028"], ["2026", "2027"], "2026-01-01"], answer)
+        equal([text(b, "#status"), b.eval("document.querySelector('#alerts').innerText.trim()"), b.eval("document.querySelectorAll('.day .name').length > 27")],
+              ["", "", True], f"la aplicación sigue igual: {answer}")
+        b.click("#update")
+        b.wait("document.querySelector('#update-status').textContent === 'Datos actualizados.' || "
+               "document.querySelector('#update-status .error')")
+
+    # Publicado a medias, y 2029 todavía no.
+    reopen({"2028": days("2028-01-01", "2028-03-15")}, yesterday)
+    title = text(b, "#month-title")
+    b.wait(settled)
+    equal([probed(), b.eval(options)], [["2028", "2029"], ["2026", "2027", "2028"]], "2028 publicado")
+    equal(text(b, "#month-title"), title, "la vista no se mueve")
+    choose_year(b, 2027)
+    choose_month(b, 12)
+    b.wait(f"document.querySelector({json.dumps(cell('2028-01-01', '.name'))})?.textContent === 'Nombre actual'")
+    b.click("#next")
+    equal([text(b, "#month-title"), disabled(b)], ["Enero 2028", [False, False]], "enero de 2028")
+    b.click("#mark-month")
+    january = dates_between("2028-01-01", "2028-01-31")
+    equal(stored_marks(b), {date: {"id": 77, "qty": 2} for date in january}, "enero de 2028 marcado")
+    choose_month(b, 3)
+    equal(text(b, cell("2028-03-16", ".no-data")), "Sin datos todavía", "día sin publicar")
+    choose_month(b, 12)
+    equal(disabled(b), [False, True], "2028 es el último año")
+
+    # Guardado: sigue ahí sin red y sin volver a preguntar.
+    b.eval("""localStorage.setItem('api', JSON.stringify({2028: 'sin red', 2029: 'sin red'}))""")
+    b.open(URL)
+    equal([b.eval(options), probed()], [["2026", "2027", "2028"], []], "2028 sin red")
+    b.eval("window.today = () => '2027-12-28'; 0")
+    b.click("#tab-list")
+    equal(date_range(b), ["2027-12-28", "2028-01-03"], "7 días que cruzan a 2028")
+    equal(b.eval("['from', 'to'].flatMap(id => [$(id).min, $(id).max])"), ["2026-01-01", "2028-12-31"] * 2, "límites")
+    set_date(b, "to", "2028-02-02")
+    equal(text(b, "[data-id='77'] .qty"), "×4", "febrero pendiente y enero comprado")
+    set_date(b, "to", "2029-01-01")
+    equal(text(b, "#list-status"), "Elige fechas entre el 1 de enero de 2026 y el 31 de diciembre de 2028.", "aviso")
+
+    # «Actualizar datos» pregunta aunque ya se haya hecho hoy, y encuentra varios años.
+    reopen({"2028": days("2028-01-01", "2028-12-31"), "2029": days("2029-01-01", "2029-12-31")}, {})
+    equal([probed(), b.eval(options)], [[], ["2026", "2027"]], "ya preguntado hoy")
+    b.click("#update")
+    b.wait(f"{options}.length === 4 && {settled}")
+    equal(b.eval(options), ["2026", "2027", "2028", "2029"], "2028 y 2029")
+
+    # Abierta por primera vez en 2028: al encontrar el año, va a hoy.
+    for view in ("cal", "list"):
+        reopen({"2028": days("2028-01-01", "2028-12-31")}, {})
+        b.eval("window.today = () => '2028-02-10'; showToday(); 0")
+        equal(text(b, "#month-title"), "Diciembre 2027", "hoy aún sin publicar")
+        b.click(f"#tab-{view}")
+        b.eval("checkYears()")
+        b.wait(settled)
+        if view == "list":
+            equal([date_range(b), text(b, "[data-id='77'] .qty")], [["2028-02-10", "2028-02-16"], "×14"], "lista de hoy")
+            b.click("#tab-cal")
+        equal([text(b, "#month-title"), b.eval("document.querySelector('.is-today')?.dataset.date")],
+              ["Febrero 2028", "2028-02-10"], "va a hoy")
 
 
 def check_states(b):
