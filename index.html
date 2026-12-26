@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Almanax de Dofus</title>
+</head>
+<body>
+<script>
+'use strict';
+
+// Fechas
+// Las fechas son texto AAAA-MM-DD en hora local y se calculan por calendario, no sumando milisegundos.
+const YEARS = [2026, 2027];
+
+function ymd(d) {
+  const pad = (n, width = 2) => String(n).padStart(width, '0');
+  return `${pad(d.getFullYear(), 4)}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function parseYmd(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return null;
+  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  // Date desborda (30 de febrero pasa a marzo): solo vale si vuelve el mismo texto.
+  return ymd(d) === s ? d : null;
+}
+
+function addDays(s, n) {
+  const d = parseYmd(s);
+  return ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + n));
+}
+
+function datesBetween(from, to) {
+  const dates = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) dates.push(d);
+  return dates;
+}
+
+function monthGrid(year, month0) {
+  const lead = (new Date(year, month0, 1).getDay() + 6) % 7; // lunes = 0
+  const length = new Date(year, month0 + 1, 0).getDate();
+  const cells = Array(lead).fill(null);
+  for (let day = 1; day <= length; day++) cells.push(ymd(new Date(year, month0, day)));
+  while (cells.length % 7) cells.push(null);
+  return cells;
+}
+
+function initialView(today) {
+  const d = parseYmd(today), year = d.getFullYear();
+  const first = YEARS[0], last = YEARS[YEARS.length - 1];
+  if (year < first) return {year: first, month: 0};
+  if (year > last) return {year: last, month: 11};
+  return {year, month: d.getMonth()};
+}
+
+function presetRange(kind, today) {
+  const to = kind === 'year' ? `${today.slice(0, 4)}-12-31` : addDays(today, Number(kind) - 1);
+  return {from: today, to};
+}
+
+// Datos
+
+// Marcas y guardado
+
+// Lista
+
+// Interfaz
+
+// Pruebas
+const tests = [];
+const test = (name, fn) => tests.push({name, fn});
+
+function eq(actual, expected) {
+  const a = JSON.stringify(actual), e = JSON.stringify(expected);
+  if (a !== e) throw new Error(`esperado ${e}, obtenido ${a}`);
+}
+
+function ok(cond, msg) {
+  if (!cond) throw new Error(msg || 'condición falsa');
+}
+
+function throws(fn) {
+  try { fn(); } catch { return; }
+  throw new Error('no lanzó ningún error');
+}
+
+async function runTests() {
+  const lines = [];
+  let failed = 0;
+  for (const {name, fn} of tests) {
+    try {
+      await fn();
+    } catch (err) {
+      failed++;
+      lines.push(`FAIL ${name}: ${err.message}`);
+    }
+  }
+  lines.push(`TESTS passed=${tests.length - failed} failed=${failed}`);
+  const out = document.createElement('pre');
+  out.id = 'test-out';
+  out.textContent = lines.join('\n');
+  document.body.append(out);
+}
+
+test('ymd usa la hora local', () => eq(ymd(new Date(2026, 0, 1, 0, 30)), '2026-01-01'));
+test('parseYmd rechaza fechas imposibles', () => { eq(parseYmd('2026-02-30'), null); eq(parseYmd('26-1-1'), null); });
+test('addDays cruza año y cambios de hora', () => {
+  eq(addDays('2026-12-31', 1), '2027-01-01');
+  eq(addDays('2026-03-28', 2), '2026-03-30');
+  eq(addDays('2026-10-24', 2), '2026-10-26');
+});
+test('datesBetween incluye extremos', () => {
+  eq(datesBetween('2026-12-31', '2027-01-01'), ['2026-12-31', '2027-01-01']);
+  eq(datesBetween('2027-01-02', '2027-01-01'), []);
+  eq(datesBetween('2026-01-01', '2026-12-31').length, 365);
+});
+test('monthGrid empieza en lunes', () => {
+  const g = monthGrid(2026, 11); // 1 de diciembre de 2026 es martes
+  eq(g.slice(0, 2), [null, '2026-12-01']); eq(g.length % 7, 0); eq(g.filter(Boolean).length, 31);
+});
+test('initialView se ajusta a los años disponibles', () => {
+  eq(initialView('2026-12-26'), {year: 2026, month: 11});
+  eq(initialView('2025-05-01'), {year: 2026, month: 0});
+  eq(initialView('2028-05-01'), {year: 2027, month: 11});
+});
+test('presetRange', () => {
+  eq(presetRange('7', '2026-12-26'), {from: '2026-12-26', to: '2027-01-01'});
+  eq(presetRange('30', '2026-12-26'), {from: '2026-12-26', to: '2027-01-24'});
+  eq(presetRange('year', '2026-12-26'), {from: '2026-12-26', to: '2026-12-31'});
+});
+
+// Arranque
+if (location.search === '?test') runTests();
+</script>
+</body>
+</html>
