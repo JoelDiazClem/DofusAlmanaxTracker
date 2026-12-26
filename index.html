@@ -94,6 +94,115 @@ function mergeYear(old, fresh) {
 }
 
 // Marcas y guardado
+// Una marca guarda qué se compró en una fecha: {id, qty}, con qty por personaje.
+const PREFIX = 'almanax-tracker:';
+const MAX_CHARS = 999;
+
+function setMark(marks, day, bought) {
+  const next = {...marks};
+  if (bought) next[day.date] = {id: day.id, qty: day.qty};
+  else delete next[day.date];
+  return next;
+}
+
+// Una fecha ausente de `days` no dice nada sobre su marca, así que se conserva.
+function reconcile(marks, days) {
+  const kept = {}, removed = [];
+  for (const [date, mark] of Object.entries(marks)) {
+    const day = days[date];
+    if (day && (day.id !== mark.id || day.qty !== mark.qty)) removed.push(date);
+    else kept[date] = mark;
+  }
+  return {marks: kept, removed};
+}
+
+function parseCharacters(text, previous) {
+  const n = /^\d+$/.test(text) ? Number(text) : 0;
+  return n >= 1 && n <= MAX_CHARS ? n : previous;
+}
+
+const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isCount = n => Number.isInteger(n) && n > 0;
+const isMark = (date, mark) => Boolean(parseYmd(date)) && isCount(mark?.id) && isCount(mark.qty);
+
+function parseJson(text) {
+  try { return JSON.parse(text); } catch { return undefined; }
+}
+
+// `getStorage` es una función porque el mero acceso a localStorage puede lanzar.
+function createStore(getStorage) {
+  const unsaved = new Map(); // solo lo que no se pudo escribir
+
+  function read(key) {
+    if (unsaved.has(key)) return unsaved.get(key);
+    try {
+      return getStorage().getItem(PREFIX + key);
+    } catch {
+      store.problem = 'unavailable';
+      return null;
+    }
+  }
+
+  function write(key, value) {
+    try {
+      getStorage().setItem(PREFIX + key, value);
+      unsaved.delete(key);
+    } catch {
+      unsaved.set(key, value);
+      store.problem = 'unavailable';
+    }
+  }
+
+  const store = {
+    problem: '',
+    loadMarks() {
+      const raw = read('marks');
+      if (raw === null) return {};
+      const marks = parseJson(raw);
+      if (isObject(marks) && Object.entries(marks).every(([date, mark]) => isMark(date, mark))) return marks;
+      // La copia conserva el original antes de que un guardado lo pise.
+      store.problem = 'corrupt';
+      write('marks-backup', raw);
+      return {};
+    },
+    saveMarks: marks => write('marks', JSON.stringify(marks)),
+    loadChars: () => parseCharacters(read('chars') ?? '', 1),
+    saveChars: n => write('chars', String(n)),
+    loadYear(year) {
+      const days = parseJson(read(`year:${year}`));
+      return isObject(days) ? days : null;
+    },
+    saveYear: (year, days) => write(`year:${year}`, JSON.stringify(days)),
+  };
+  return store;
+}
+
+async function updateYear(year, store, fetchFn) {
+  const fresh = await fetchYear(year, fetchFn);
+  const days = mergeYear(store.loadYear(year) || {}, fresh);
+  // Un año vacío no se guarda: contaría como ya descargado y no se volvería a pedir.
+  if (Object.keys(days).length) store.saveYear(year, days);
+  return days;
+}
+
+const BAD_BACKUP = 'El archivo no es una copia de marcas válida.';
+
+function exportMarks(marks) {
+  const list = Object.entries(marks).map(([date, {id, qty}]) => ({date, ankama_id: id, quantity: qty}));
+  return JSON.stringify({version: 1, marks: list});
+}
+
+function importMarks(text) {
+  const data = parseJson(text);
+  if (data?.version !== 1 || !Array.isArray(data.marks)) throw new Error(BAD_BACKUP);
+  const marks = {};
+  for (const entry of data.marks) {
+    const date = entry?.date, mark = {id: entry?.ankama_id, qty: entry?.quantity};
+    if (typeof date !== 'string' || !isMark(date, mark) || date in marks) throw new Error(BAD_BACKUP);
+    marks[date] = mark;
+  }
+  return marks;
+}
 
 // Lista
 
@@ -184,6 +293,53 @@ test('mergeYear no pierde fechas antiguas', () => {
   const old = normalizeDays([apiDay('2027-01-01', 1, 1), apiDay('2027-01-02', 2, 2)]);
   const m = mergeYear(old, normalizeDays([apiDay('2027-01-01', 9, 9)]));
   eq([m['2027-01-01'].id, m['2027-01-02'].id], [9, 2]); eq(mergeYear(old, {}), old);
+});
+
+const D = (date, id, qty) => ({date, id, name: 'Objeto ' + id, subtype: 'resources', icon: '', qty});
+const memStorage = (init = {}) => { const m = {...init}; return {m,
+  getItem: k => k in m ? m[k] : null, setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; }}; };
+const P = 'almanax-tracker:';
+
+test('setMark marca por fecha sin mutar', () => {
+  const a = {}, b = setMark(a, D('2026-01-01', 5, 3), true);
+  eq(a, {}); eq(b, {'2026-01-01': {id: 5, qty: 3}}); eq(setMark(b, D('2026-01-01', 5, 3), false), {});
+});
+test('reconcile quita solo lo que cambió', () => {
+  const marks = {'2026-01-01': {id: 1, qty: 1}, '2026-01-02': {id: 2, qty: 2}, '2026-01-03': {id: 3, qty: 3}, '2026-01-04': {id: 4, qty: 4}};
+  const r = reconcile(marks, {'2026-01-01': D('2026-01-01', 1, 1), '2026-01-02': D('2026-01-02', 9, 2), '2026-01-03': D('2026-01-03', 3, 5)});
+  eq(r.removed, ['2026-01-02', '2026-01-03']); eq(Object.keys(r.marks), ['2026-01-01', '2026-01-04']);
+});
+test('parseCharacters', () => eq(['8', '1', '', '0', '-2', '2.5', 'abc', '1000'].map(t => parseCharacters(t, 4)),
+  [8, 1, 4, 4, 4, 4, 4, 4]));
+test('store guarda y recupera', () => {
+  const s = memStorage(), a = createStore(() => s); a.saveMarks({'2026-01-01': {id: 1, qty: 2}}); a.saveChars(3);
+  const b = createStore(() => s); eq(b.loadMarks(), {'2026-01-01': {id: 1, qty: 2}}); eq(b.loadChars(), 3);
+  eq(createStore(() => memStorage()).loadChars(), 1); ok(Object.keys(s.m).every(k => k.startsWith(P)));
+});
+test('marcas corruptas: copia de seguridad y aviso', () => {
+  const s = memStorage({[P + 'marks']: '{roto'}), st = createStore(() => s);
+  eq(st.loadMarks(), {}); eq(st.problem, 'corrupt'); eq(s.m[P + 'marks-backup'], '{roto');
+});
+test('almacenamiento que lanza: sigue en memoria', () => {
+  const st = createStore(() => { throw new Error('denegado'); });
+  st.saveMarks({'2026-01-01': {id: 1, qty: 1}}); eq(st.problem, 'unavailable'); eq(st.loadMarks(), {'2026-01-01': {id: 1, qty: 1}});
+});
+test('updateYear conserva datos si falla o llega menos', async () => {
+  const st = createStore(((s) => () => s)(memStorage())); st.saveYear(2027, {'2027-01-01': D('2027-01-01', 1, 1)});
+  await updateYear(2027, st, async () => reply(500, {})).catch(() => {}); eq(st.loadYear(2027)['2027-01-01'].id, 1);
+  await updateYear(2027, st, async () => reply(404, {})); eq(st.loadYear(2027)['2027-01-01'].id, 1);
+  await updateYear(2026, st, async () => reply(404, {})); eq(st.loadYear(2026), null);
+});
+test('exportar e importar', () => {
+  const m = {'2026-01-01': {id: 5, qty: 3}};
+  eq(JSON.parse(exportMarks(m)), {version: 1, marks: [{date: '2026-01-01', ankama_id: 5, quantity: 3}]});
+  eq(importMarks(exportMarks(m)), m);
+});
+test('importar rechaza todo el archivo', () => {
+  const good = {date: '2026-01-01', ankama_id: 5, quantity: 3};
+  ['x', 'null', '{}', JSON.stringify({version: 2, marks: []}),
+   JSON.stringify({version: 1, marks: [good, {...good, date: '2026-02-30'}]}),
+   JSON.stringify({version: 1, marks: [{...good, quantity: '3'}]})].forEach(t => throws(() => importMarks(t)));
 });
 
 // Arranque
