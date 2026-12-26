@@ -4,8 +4,152 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Almanax de Dofus</title>
+<style>
+/* Agenda de Dofus para quien compra a diario: sobria y uniforme (ENERGY 1, RHYTHM 1, MOTION 1). */
+:root {
+  color-scheme: light dark; /* Tema del sistema, sin botón, según el diseño aprobado. */
+  /* Papel de agenda con un solo acento ocre, el color de los kamas. */
+  --bg: #f4f2ec;
+  --surface: #ffffff;
+  --text: #1d1c19;
+  --muted: #55524a;
+  --line: #7d796d;
+  --accent: #7a4b00;
+  --warn: #8a1c1c;
+}
+@media (prefers-color-scheme: dark) {
+  :root { /* Mismo carácter en oscuro, con texto AA. */
+    --bg: #171613;
+    --surface: #22211d;
+    --text: #ecebe6;
+    --muted: #b4b1a7;
+    --line: #807c72;
+    --accent: #f0b54a;
+    --warn: #ff9d94;
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 1rem/1.4 system-ui, "Segoe UI", sans-serif; /* Fuente del sistema: no hay que descargar nada. */
+  font-variant-numeric: tabular-nums; /* Cifras alineadas entre celdas. */
+}
+[hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+button, select, label:has(input, select), input[type="checkbox"] { cursor: pointer; }
+button:disabled, input:disabled, label:has(:disabled) { cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button, select {
+  min-height: 44px; /* Tamaño cómodo para el dedo. */
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px; /* Controles algo más redondos que las celdas, para distinguirlos. */
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+/* El único movimiento es la respuesta al puntero. */
+button:hover:enabled, select:hover { border-color: var(--text); text-decoration: underline; }
+button:active:enabled { background: var(--bg); }
+button:disabled { border-style: dashed; color: var(--muted); }
+
+header, main, footer { max-width: 1400px; margin: 0 auto; padding: 0 16px; }
+header { padding-top: 16px; }
+h1, h2 { margin: 0; line-height: 1.2; }
+h1 { font-size: 1.25rem; }
+footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size: .875rem; }
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0; }
+#month-title { min-width: 12.5rem; font-size: 1.5rem; text-align: center; } /* Ancho fijo: los botones no saltan al cambiar de mes. */
+#month-title::first-letter { text-transform: uppercase; }
+.year { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-left: auto; }
+
+#status:not(:empty) { padding: 32px 0; }
+#status p { margin: 0 0 12px; }
+#status .error { color: var(--warn); }
+
+#weekdays, #grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+#weekdays { margin-bottom: 6px; color: var(--muted); font-size: .875rem; }
+#weekdays span { padding-left: 9px; }
+#grid { margin: 0; padding: 0; list-style: none; }
+
+.day {
+  display: grid;
+  /* El nombre ocupa todo el ancho para que no se parta a 900 px. */
+  grid-template: "head icon" auto "name name" 1fr "qty qty" auto "type type" auto "buy buy" auto / minmax(0, 1fr) 32px;
+  column-gap: 8px;
+  align-items: center;
+  padding: 8px 8px 0;
+  border: 1px solid var(--line);
+  border-radius: 4px; /* Esquina discreta y sin sombra: es una hoja, no una tarjeta flotante. */
+  background: var(--surface);
+}
+.day.is-today { border: 2px solid var(--accent); padding: 7px 7px 0; } /* Hoy es el foco de la pantalla; la palabra evita depender del color. */
+.head { grid-area: head; }
+.head strong { color: var(--accent); }
+.day img { grid-area: icon; width: 32px; height: 32px; }
+.day img.is-missing { visibility: hidden; }
+.name {
+  grid-area: name;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: .875rem;
+  line-height: 1.25;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.name:disabled { color: var(--text); }
+.qty { grid-area: qty; font-size: 1.5rem; font-weight: 700; line-height: 1.2; } /* La cantidad es el dato que se viene a buscar. */
+.type { grid-area: type; color: var(--muted); font-size: .8125rem; }
+.buy { grid-area: buy; display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: .875rem; }
+.bought { width: 20px; height: 20px; margin: 0; accent-color: var(--text); } /* El acento se reserva para hoy y el foco. */
+.no-data { grid-area: name; margin: 0; padding-bottom: 8px; color: var(--muted); font-size: .875rem; }
+
+@media (max-width: 899px) {
+  /* Siete columnas no caben con nombres legibles: el mes pasa a ser una lista de días. */
+  #weekdays, .blank { display: none; }
+  #grid { grid-template-columns: minmax(0, 1fr); }
+  .day { grid-template: "head head buy" auto "icon name qty" auto "icon type qty" auto / 32px minmax(0, 1fr) auto; padding: 0 12px 8px; }
+  .day.is-today { padding: 0 11px 7px; }
+  .day:has(.no-data) { padding-top: 8px; }
+  .no-data { grid-column: 1 / -1; }
+  .name { font-size: 1rem; }
+  .weekday { position: static; width: auto; height: auto; clip-path: none; }
+}
+@media (max-width: 599px) {
+  #month-title { order: -1; width: 100%; text-align: left; }
+  .year { margin-left: 0; }
+}
+</style>
 </head>
 <body>
+<header>
+  <h1>Almanax Tracker</h1>
+</header>
+<main>
+  <p id="storage-warning" hidden></p>
+  <div id="notice" hidden></div>
+  <section id="view-cal" aria-labelledby="month-title">
+    <div class="toolbar">
+      <button type="button" id="prev">Anterior</button>
+      <h2 id="month-title" aria-live="polite"></h2>
+      <button type="button" id="next">Siguiente</button>
+      <button type="button" id="today">Hoy</button>
+      <label class="year">Año <select id="year"></select></label>
+    </div>
+    <div id="status" role="status" tabindex="-1"></div>
+    <div id="weekdays" aria-hidden="true"></div>
+    <ol id="grid"></ol>
+  </section>
+  <section id="view-list" hidden></section>
+</main>
+<footer>Datos de dofusdu.de. Tus marcas se guardan solo en este navegador.</footer>
+<div id="live" class="sr-only" aria-live="polite"></div>
 <script>
 'use strict';
 
@@ -241,6 +385,133 @@ function setDates(marks, days, dates, bought) {
 }
 
 // Interfaz
+const $ = id => document.getElementById(id);
+const store = createStore(() => localStorage);
+const state = {view: 'cal', year: 0, month: 0, chars: 1, marks: {}, years: {}, done: {}, from: '', to: ''};
+const yearLoads = {}; // peticiones en curso, para no repetirlas
+
+const formatDate = (options) => {
+  const format = new Intl.DateTimeFormat('es', options);
+  return date => format.format(parseYmd(date));
+};
+const monthName = formatDate({month: 'long', year: 'numeric'});
+const weekdayShort = formatDate({weekday: 'short'});
+const dayAndMonth = formatDate({day: 'numeric', month: 'long'});
+
+// Se calcula en cada llamada: la página puede quedar abierta de un día para otro.
+function today() {
+  return ymd(new Date());
+}
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+// Deja el estado del año al día sin esperar si está guardado; si hay que descargarlo, repinta al terminar.
+function ensureYear(year) {
+  if (state.years[year]?.status === 'ready') return Promise.resolve();
+  if (yearLoads[year]) return yearLoads[year];
+  const saved = store.loadYear(year);
+  if (saved) {
+    state.years[year] = {status: 'ready', days: saved, error: ''};
+    return Promise.resolve();
+  }
+  state.years[year] = {status: 'loading', days: {}, error: ''};
+  yearLoads[year] = updateYear(year, store)
+    .then(days => { state.years[year] = {status: 'ready', days, error: ''}; })
+    .catch(err => { state.years[year] = {status: 'error', days: {}, error: err.message}; })
+    .finally(() => { delete yearLoads[year]; render(); });
+  return yearLoads[year];
+}
+
+function goTo(year, month) {
+  Object.assign(state, {year, month});
+  ensureYear(year);
+  render();
+}
+
+function moveMonth(step) {
+  const d = new Date(state.year, state.month + step, 1);
+  goTo(d.getFullYear(), d.getMonth());
+}
+
+function renderIcon(src) {
+  const img = el('img', {width: 32, height: 32, alt: ''});
+  const hide = () => img.classList.add('is-missing');
+  img.onerror = hide;
+  if (src) img.src = src; else hide();
+  return img;
+}
+
+function renderDay(date, day) {
+  const isToday = date === today();
+  const head = el('div', {className: 'head'},
+    el('span', {className: 'weekday sr-only'}, `${weekdayShort(date)} `),
+    el('time', {dateTime: date}, String(parseYmd(date).getDate())));
+  if (isToday) head.append(' ', el('strong', {}, 'Hoy'));
+  const cell = el('li', {className: 'day'}, head);
+  cell.dataset.date = date;
+  if (isToday) {
+    cell.classList.add('is-today');
+    cell.setAttribute('aria-current', 'date');
+  }
+  if (!day) {
+    cell.append(el('p', {className: 'no-data'}, 'Sin datos todavía'));
+    return cell;
+  }
+  const bought = el('input', {type: 'checkbox', className: 'bought', checked: Boolean(state.marks[date]), disabled: true});
+  bought.setAttribute('aria-label', `Comprado, ${dayAndMonth(date)}`);
+  cell.append(
+    renderIcon(day.icon),
+    el('button', {type: 'button', className: 'name', disabled: true}, day.name),
+    el('span', {className: 'qty'}, `×${day.qty * state.chars}`),
+    el('span', {className: 'type'}, typeLabel(day.subtype)),
+    el('label', {className: 'buy'}, bought, 'Comprado'));
+  return cell;
+}
+
+function renderStatus({status}) {
+  if (status === 'loading') return [el('p', {}, `Cargando el calendario de ${state.year}…`)];
+  if (status !== 'error') return [];
+  const retry = el('button', {type: 'button'}, 'Reintentar');
+  retry.onclick = () => {
+    goTo(state.year, state.month);
+    $('status').focus(); // el botón desaparece y el foco se perdería
+  };
+  return [el('p', {className: 'error'},
+    `No se han podido cargar los datos de ${state.year}. Comprueba tu conexión.`), retry];
+}
+
+function render() {
+  const entry = state.years[state.year], ready = entry.status === 'ready';
+  $('month-title').textContent = monthName(ymd(new Date(state.year, state.month, 1)));
+  $('year').value = state.year;
+  $('prev').disabled = state.year === YEARS[0] && state.month === 0;
+  $('next').disabled = state.year === YEARS[YEARS.length - 1] && state.month === 11;
+  $('status').replaceChildren(...renderStatus(entry));
+  $('weekdays').hidden = !ready;
+  $('grid').replaceChildren(...(ready ? monthGrid(state.year, state.month) : []).map(date =>
+    date ? renderDay(date, entry.days[date]) : el('li', {className: 'blank', ariaHidden: 'true'})));
+}
+
+function start() {
+  state.marks = store.loadMarks();
+  state.chars = store.loadChars();
+  $('year').append(...YEARS.map(year => el('option', {value: year}, String(year))));
+  $('weekdays').append(...monthGrid(2027, 1).slice(0, 7).map(date => el('span', {}, weekdayShort(date))));
+  $('prev').onclick = () => moveMonth(-1);
+  $('next').onclick = () => moveMonth(1);
+  $('year').onchange = () => goTo(Number($('year').value), state.month);
+  $('today').onclick = () => {
+    const {year, month} = initialView(today());
+    goTo(year, month);
+    document.querySelector('.is-today')?.scrollIntoView({block: 'nearest'}); // en el móvil puede quedar muy abajo
+  };
+  const {year, month} = initialView(today());
+  goTo(year, month);
+}
 
 // Pruebas
 const tests = [];
@@ -409,6 +680,7 @@ test('rangeProblem', () => {
 
 // Arranque
 if (location.search === '?test') runTests();
+else start();
 </script>
 </body>
 </html>
