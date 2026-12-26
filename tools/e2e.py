@@ -44,13 +44,26 @@ def synthetic_years():
 
 def seed(b, extra={}):
     """Guarda datos sintéticos y abre la aplicación. `extra` añade o sustituye claves, sin prefijo."""
-    values = {f"year:{year}": days for year, days in synthetic_years().items()} | extra
+    values = {f"year:{year}": days for year, days in synthetic_years().items()}
+    # Objetos ya comprobados: sin esto se pedirían sus nombres al abrir.
+    values |= {"names": {item: None for item in (1, 2, 3, 5)}} | extra
     # Con ?test la aplicación no arranca, así que no pide nada ni pisa lo sembrado.
     b.open(URL + "?test")
     for key, value in values.items():
         text = value if isinstance(value, str) else json.dumps(value)
         b.eval(f"localStorage.setItem({json.dumps(PREFIX + key)}, {json.dumps(text)})")
     b.open(URL)
+
+
+NEW_ITEM = {"ankama_id": 99, "name": "Nuevo", "subtype": "resources"}
+
+
+def answer_api(b, days, items=(NEW_ITEM,)):
+    """Sustituye la red: `days` para el almanax e `items` para las listas de objetos (None: fallan)."""
+    b.eval(f"""window.asked = []; window.fetch = async url => {{
+        asked.push(url);
+        const body = url.includes('/items/') ? {json.dumps(items and {"items": items})} : {json.dumps(days)};
+        return new Response(JSON.stringify(body), {{status: body ? 200 : 500}}); }}; 0""")
 
 
 def text(b, selector):
@@ -203,9 +216,7 @@ def check_adjacent(b):
     equal([b.eval(own), text(b, "#status"), text(b, cell(december[0], ".no-data"))],
           [31, "", "No se ha podido cargar"], "vecino con error")
     b.screenshot(SHOTS / "vecinos-error.png")
-    answer = json.dumps(json.dumps([{"date": december[0], "tribute": {"quantity": 7, "item": {
-        "ankama_id": 99, "name": "Nuevo", "subtype": "resources"}}}]))
-    b.eval(f"window.fetch = async () => new Response({answer}); 0")
+    answer_api(b, [{"date": december[0], "tribute": {"quantity": 7, "item": NEW_ITEM}}])
     b.click("#update")
     b.wait(f"document.querySelector({json.dumps(cell(december[0], '.name'))})")
     equal(text(b, cell(december[0], ".name")), "Nuevo", "vecino recuperado al actualizar")
@@ -553,8 +564,8 @@ def check_update(b):
     day = {"date": marked, "tribute": {"quantity": 7, "item": {
         "ankama_id": 99, "name": "Nuevo", "subtype": "resources", "image_urls": {"icon": ICON}}}}
     b.eval(f"""window.realFetch = fetch; window.held = []; window.answer = () => held.forEach(send => send());
-        window.fetch = () => new Promise(done => {{
-            held.push(() => done(new Response({json.dumps(json.dumps([day]))}))); }}); 0""")
+        window.fetch = async url => url.includes('/items/') ? new Response({json.dumps(json.dumps({"items": [NEW_ITEM]}))})
+            : new Promise(done => {{ held.push(() => done(new Response({json.dumps(json.dumps([day]))}))); }}); 0""")
     b.click("#update-status button")
     equal(text(b, "#update-status"), "Actualizando…", "texto mientras actualiza")
     equal(b.eval("document.querySelector('#update').disabled"), True, "botón desactivado")
@@ -586,6 +597,108 @@ def check_update(b):
     seed(b, {"marks": {marked: {"id": 50, "qty": 2}}})
     equal(stored_marks(b), {}, "marca que no concuerda al abrir")
     equal(spanish in text(b, "#notice"), True, "aviso al abrir")
+
+
+def check_names(b):
+    """El almanax trae nombres anticuados: el bueno se toma por id de las listas de objetos."""
+    b.block_api(True)
+    b.viewport(1280, 800)
+    stale, other = "2027-03-10", "2027-03-11"
+    name = lambda date: text(b, cell(date, ".name"))
+    years = {year: {date: day | ({"id": 33318, "name": "Viejo", "subtype": "resources"} if date == stale else {})
+                    for date, day in days.items()} for year, days in synthetic_years().items()}
+    marks = {stale: {"id": 33318, "qty": years[2027][stale]["qty"]}} | mark(other)
+    current = [{"ankama_id": 33318, "name": "Extracto nuevo", "image_urls": {"icon": ICON.replace("gray", "navy")}}]
+    old_cache = {f"year:{year}": days for year, days in years.items()} | {"names": "", "marks": marks}
+    warning = "#names-status"
+
+    # Datos guardados antes de este cambio y sin red: el calendario funciona y lo dice.
+    seed(b, old_cache)
+    open_month(b, 2027, 3)
+    b.wait(f"document.querySelector('{warning} .error')")
+    equal([name(stale), is_bought(b, stale)], ["Viejo", True], "sin lista de objetos")
+    equal(text(b, f"{warning} p"), "No se han podido comprobar los nombres de los objetos: alguno puede estar "
+          "anticuado.", "aviso de nombres")
+    b.screenshot(SHOTS / "nombres-error.png")
+
+    # Reintentar corrige lo guardado sin tocar las marcas ni volver a pedir el almanax.
+    answer_api(b, None, current)
+    b.click(f"{warning} button")
+    b.wait(f"document.querySelector({json.dumps(cell(stale, '.name'))}).textContent === 'Extracto nuevo'")
+    equal([stored_marks(b), is_bought(b, stale)], [marks, True], "marcas tras corregir")
+    equal(b.eval(f"document.querySelector({json.dumps(cell(stale, 'img'))}).getAttribute('src')"),
+          current[0]["image_urls"]["icon"], "icono nuevo")
+    equal(name(other), sown()[other]["name"], "un objeto que no está en la lista conserva su nombre")
+    equal([text(b, warning), b.eval("document.activeElement.id")], ["", "update"], "aviso retirado")
+    equal(b.eval("asked.some(url => url.includes('almanax'))"), False, "sin pedir el almanax")
+    b.click(cell(stale, ".name"))
+    b.wait("document.querySelector('.copied')")
+    equal(pasted(b), "Extracto nuevo", "nombre copiado")
+
+    # Una sola vez: en la siguiente visita sale corregido sin red y sin avisos.
+    b.open(URL)
+    b.eval("window.asked = 0; window.fetch = async () => { asked++; throw new TypeError('x'); }; 0")
+    open_month(b, 2027, 3)
+    equal([name(stale), b.eval("asked"), text(b, warning)], ["Extracto nuevo", 0, ""], "siguiente visita sin red")
+    open_list(b, {key: old_cache[key] for key in ("year:2026", "year:2027")} | {
+        "names": {33318: {"name": "Extracto nuevo"}, 1: None, 2: None, 3: None, 5: None}}, today=stale)
+    equal(text(b, row(33318, ".name")), "Extracto nuevo", "nombre en la lista")
+
+    # Al abrir con red, lo guardado se corrige solo.
+    b.open(URL + "?test")
+    b.eval(f"localStorage.removeItem('{PREFIX}names')")
+    b.open(URL)
+    b.wait(f"document.querySelector('{warning} .error')")
+    answer_api(b, None, current)
+    b.eval("loadNames(); 0")
+    b.wait("document.querySelector('#names-status').textContent === ''")
+    equal(b.eval(f"JSON.parse(localStorage.getItem('{PREFIX}names'))[33318].name"), "Extracto nuevo", "guardado")
+
+    # Actualizar vuelve a comprobar todos; si las listas fallan, vale el último nombre conocido.
+    seed(b, old_cache | {"names": {33318: {"name": "Intermedio"}, 1: None, 2: None, 3: None, 5: None}})
+    open_month(b, 2027, 3)
+    equal(name(stale), "Intermedio", "nombre conocido")
+    done = "!document.querySelector('#update').disabled"
+    day = [{"date": stale, "tribute": {"quantity": marks[stale]["qty"], "item": {
+        "ankama_id": 33318, "name": "Viejo", "subtype": "resources"}}}]
+    answer_api(b, day, None)
+    b.click("#update")
+    b.wait(done)
+    equal([text(b, "#update-status"), name(stale)], ["Datos actualizados.", "Intermedio"], "almanax sin listas")
+    equal(b.eval(f"document.querySelector('{warning} .error').offsetHeight > 0"), True, "aviso al actualizar")
+    answer_api(b, day, current)
+    b.click("#update")
+    b.wait(done)
+    equal([name(stale), text(b, warning)], ["Extracto nuevo", ""], "nombre actualizado")
+    equal(stored_marks(b), marks, "marcas tras actualizar")
+
+    # Sin sitio para los nombres no se habla de perder marcas, y las marcas entran.
+    seed(b, old_cache)
+    b.wait(f"document.querySelector('{warning} .error')")
+    b.eval(f"""const save = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) {{
+        if (key === '{PREFIX}names') throw new Error('lleno'); save.call(this, key, value); }}; 0""")
+    answer_api(b, None, current)
+    open_month(b, 2027, 3)
+    b.click(f"{warning} button")
+    b.wait(f"document.querySelector({json.dumps(cell(stale, '.name'))}).textContent === 'Extracto nuevo'")
+    b.click(cell("2027-03-12", ".bought"))
+    equal(stored_marks(b), marks | mark("2027-03-12"), "marcas sin sitio para nombres")
+    equal(b.eval("document.querySelector('#storage-warning').hidden"), True, "sin alarma de guardado")
+
+    # Con la API real desde file://, primero lo guardado y después una visita nueva.
+    real = "Extracto pequeño de resistencia"
+    b.block_api(False)
+    seed(b, old_cache)
+    open_month(b, 2027, 3)
+    b.wait(f"document.querySelector({json.dumps(cell(stale, '.name'))}).textContent === '{real}'")
+    equal(stored_marks(b), marks, "marcas con la API real")
+    b.open(URL + "?test")
+    b.eval("localStorage.clear()")
+    b.open(URL)
+    open_month(b, 2027, 3)
+    b.wait(f"document.querySelector({json.dumps(cell(stale, '.name'))})?.textContent === '{real}'")
+    equal(name("2027-03-17"), "Capa de pío verde", "equipable con la API real")
+    b.screenshot(SHOTS / "nombres-reales.png")
 
 
 def check_storage_warning(b):
@@ -667,9 +780,7 @@ def check_no_shift(b):
         b.wait("document.querySelector('#update-status .error')")
         equal(b.eval(top), before, f"calendario quieto con el error a {width}")
         b.screenshot(SHOTS / f"aviso-error-{width}.png")
-        day = {"date": marked, "tribute": {"quantity": 7, "item": {
-            "ankama_id": 99, "name": "Nuevo", "subtype": "resources"}}}
-        b.eval(f"window.fetch = async () => new Response({json.dumps(json.dumps([day]))}); 0")
+        answer_api(b, [{"date": marked, "tribute": {"quantity": 7, "item": NEW_ITEM}}])
         b.click("#update-status button")
         b.wait("!document.querySelector('#notice').hidden")
         equal(b.eval(top), before, f"calendario quieto con el aviso a {width}")

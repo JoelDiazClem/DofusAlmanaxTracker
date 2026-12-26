@@ -251,6 +251,7 @@ img.is-missing { visibility: hidden; }
   </section>
   <div id="alerts">
     <div id="update-status" role="status"></div>
+    <div id="names-status" role="status"></div>
     <div id="backup-status" role="status"></div>
     <div id="notice" role="status" hidden></div>
     <div id="storage-warning" role="alert" hidden>
@@ -324,7 +325,7 @@ function presetRange(kind, today) {
 }
 
 // Datos
-const API = 'https://api.dofusdu.de/dofus3/v1/es/almanax';
+const API = 'https://api.dofusdu.de/dofus3/v1/es';
 const TYPE_LABELS = {equipment: 'Equipable', consumables: 'Consumible', resources: 'Recurso'};
 
 function typeLabel(subtype) {
@@ -348,12 +349,35 @@ function normalizeDays(list) {
 
 // Sin opciones ni cabeceras: la petición no lleva ningún dato del usuario.
 async function fetchYear(year, fetchFn = fetch) {
-  const res = await fetchFn(`${API}?range[from]=${year}-01-01&range[to]=${year}-12-31`);
+  const res = await fetchFn(`${API}/almanax?range[from]=${year}-01-01&range[to]=${year}-12-31`);
   if (res.status === 404) return {}; // año todavía sin publicar
   if (!res.ok) throw new Error(`La API respondió ${res.status}`);
   const list = await res.json();
   if (!Array.isArray(list)) throw new Error('La API no devolvió una lista');
   return normalizeDays(list);
+}
+
+// El almanax trae nombres anticuados de algunos objetos; las listas de objetos, los actuales.
+// Devuelve por id {name, icon}, con icono solo si es otro, o null si el objeto no está en su lista.
+async function fetchNames(days, fetchFn = fetch) {
+  const wanted = {};
+  for (const day of days) {
+    if (TYPE_LABELS[day.subtype]) (wanted[day.subtype] ??= new Map()).set(day.id, day);
+  }
+  const names = {};
+  const results = await Promise.allSettled(Object.entries(wanted).map(async ([subtype, byId]) => {
+    const res = await fetchFn(`${API}/items/${subtype}/all`);
+    if (!res.ok) throw new Error(`La API respondió ${res.status}`);
+    const list = (await res.json())?.items;
+    if (!Array.isArray(list) || !list.length) throw new Error('La API no devolvió una lista');
+    for (const id of byId.keys()) names[id] = null;
+    for (const item of list) {
+      const day = byId.get(item?.ankama_id), icon = item?.image_urls?.icon;
+      if (!day || !item.name) continue;
+      names[day.id] = {name: item.name, ...(icon && icon !== day.icon && {icon})};
+    }
+  }));
+  return {names, failed: results.some(({status}) => status === 'rejected')};
 }
 
 // fetch rechaza con TypeError si la petición no llega; lo demás es una respuesta mala del servicio.
@@ -397,6 +421,7 @@ function parseCharacters(text, previous) {
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isCount = n => Number.isInteger(n) && n > 0;
+const isName = v => v === null || typeof v?.name === 'string';
 const isMark = (date, mark) => Boolean(parseYmd(date)) && isCount(mark?.id) && isCount(mark.qty);
 
 function parseJson(text) {
@@ -417,9 +442,19 @@ function createStore(getStorage) {
     }
   }
 
-  function write(key, value) {
+  // Los nombres se pueden volver a descargar: si falta sitio, lo ceden.
+  function put(key, value) {
     try {
       getStorage().setItem(PREFIX + key, value);
+    } catch {
+      getStorage().removeItem(PREFIX + 'names');
+      getStorage().setItem(PREFIX + key, value);
+    }
+  }
+
+  function write(key, value) {
+    try {
+      put(key, value);
       unsaved.delete(key);
     } catch {
       unsaved.set(key, value);
@@ -463,6 +498,14 @@ function createStore(getStorage) {
       return isObject(days) ? days : null;
     },
     saveYear: (year, days) => write(`year:${year}`, JSON.stringify(days)),
+    loadNames() {
+      const names = parseJson(read('names'));
+      return isObject(names) && Object.values(names).every(isName) ? names : {};
+    },
+    // Si no caben no se avisa: no se pierde nada del usuario y se pedirán en la próxima visita.
+    saveNames(names) {
+      try { getStorage().setItem(PREFIX + 'names', JSON.stringify(names)); } catch { /* ver arriba */ }
+    },
   };
   return store;
 }
@@ -545,8 +588,10 @@ function keepMarked(done, marks) {
 const $ = id => document.getElementById(id);
 const store = createStore(() => localStorage);
 // `done`: por objeto, las fechas que se marcaron desde su fila. `preset`: atajo activo, vacío con fechas a mano.
-const state = {view: 'cal', year: 0, month: 0, chars: 1, marks: {}, years: {}, done: {}, from: '', to: '', preset: '7'};
+const state = {view: 'cal', year: 0, month: 0, chars: 1, marks: {}, years: {}, done: {}, from: '', to: '', preset: '7',
+  names: {}}; // por id, lo que devuelve fetchNames; un id ausente está sin comprobar
 const yearLoads = {}; // peticiones en curso, para no repetirlas
+let namesLoad = Promise.resolve(); // la última en cola
 const removedDates = new Set(); // marcas quitadas que el usuario aún no ha dado por vistas
 
 const formatDate = (options) => {
@@ -601,16 +646,56 @@ function downloadYear(year) {
   return yearLoads[year];
 }
 
+// Todos los años guardados, también los que aún no se han abierto.
+function knownDays() {
+  return Object.assign({}, ...YEARS.map(year =>
+    state.years[year]?.status === 'ready' ? state.years[year].days : store.loadYear(year)));
+}
+
+// Comprueba los nombres que falten, o todos, sin que el calendario espere. En cola, para que cada
+// petición aproveche lo que trajo la anterior. No rechaza: si falla, valen los nombres que haya.
+function loadNames({all = false} = {}) {
+  namesLoad = namesLoad.then(async () => {
+    const days = Object.values(knownDays()).filter(day => all || !(day.id in state.names));
+    const {names, failed} = await fetchNames(days);
+    if (Object.keys(names).length) {
+      state.names = {...state.names, ...names};
+      store.saveNames(state.names);
+      render();
+    }
+    if (failed) showNamesError();
+    else $('names-status').replaceChildren();
+  });
+  return namesLoad;
+}
+
+function showNamesError() {
+  const retry = el('button', {type: 'button'}, 'Reintentar');
+  retry.onclick = () => {
+    showMessage($('names-status'), el('p', {}, 'Comprobando los nombres…'));
+    focusTop();
+    loadNames();
+  };
+  showError($('names-status'),
+    'No se han podido comprobar los nombres de los objetos: alguno puede estar anticuado.', retry);
+}
+
+function withCurrentName(item) {
+  return {...item, ...state.names[item.id]};
+}
+
 // Deja el estado del año al día sin esperar si está guardado; si hay que descargarlo, repinta al terminar.
 function ensureYear(year) {
   if (state.years[year]?.status === 'ready') return Promise.resolve();
   const saved = store.loadYear(year);
   if (saved) {
     setYearDays(year, saved);
+    loadNames();
     return Promise.resolve();
   }
   state.years[year] = {status: 'loading', days: {}, error: ''};
   return downloadYear(year)
+    .then(() => { loadNames(); }) // sin devolverla: el calendario no la espera
     .catch(err => { state.years[year] = {status: 'error', days: {}, error: loadAdvice(err)}; })
     .finally(render);
 }
@@ -650,6 +735,7 @@ async function refresh() {
   showMessage(status, el('p', {}, 'Actualizando…'));
   const results = await Promise.allSettled(Object.keys(state.years).map(downloadYear));
   render();
+  if (results.some(({status}) => status === 'fulfilled')) await loadNames({all: true});
   button.disabled = false;
   if (results.every(({status}) => status === 'fulfilled')) {
     showDone(status, 'Datos actualizados.');
@@ -696,10 +782,7 @@ async function chooseBackup() {
   const current = Object.keys(store.loadMarks()).length;
   const incoming = Object.keys(marks).length;
   if (!confirm(importQuestion(current, incoming))) return;
-  // Se contrasta con todos los años guardados, también los que aún no se han abierto.
-  const days = Object.assign({}, ...YEARS.map(year =>
-    state.years[year]?.status === 'ready' ? state.years[year].days : store.loadYear(year)));
-  const checked = reconcile(marks, days);
+  const checked = reconcile(marks, knownDays());
   noteRemoved(checked.removed);
   setMarks(checked.marks);
   showDone(status, 'Marcas importadas.');
@@ -835,9 +918,10 @@ function renderDay(date) {
   bought.setAttribute('aria-label', `Comprado, ${dayAndMonth(date)}`);
   bought.onchange = () => setMarks(setMark(store.loadMarks(), day, bought.checked));
   cell.classList.toggle('is-bought', bought.checked);
+  const {name, icon} = withCurrentName(day);
   cell.append(
-    renderIcon(day.icon),
-    renderName(day.name),
+    renderIcon(icon),
+    renderName(name),
     renderAmount(day.qty * state.chars, day.qty),
     el('span', {className: typeClass(day.subtype)}, typeLabel(day.subtype)),
     el('label', {className: 'buy'}, bought, 'Comprado'));
@@ -875,7 +959,7 @@ function renderList() {
   if (!status.length) {
     const days = Object.assign({}, ...years.map(year => state.years[year].days));
     const list = buildList(days, state.marks, state.from, state.to, state.chars, state.done);
-    rows = list.rows.map(row => renderRow(row, days));
+    rows = list.rows.map(row => renderRow(withCurrentName(row), days));
     if (list.missing) {
       status.push(el('p', {}, `Faltan datos de ${countDays(list.missing)} de este rango: la lista no está completa.`));
     } else if (!rows.length) {
@@ -1020,6 +1104,7 @@ function loadSaved() {
 
 function start() {
   loadSaved();
+  state.names = store.loadNames();
   let confirmedChars = state.chars; // al teclear se aplican valores intermedios que quizá haya que deshacer
   $('chars').oninput = () => {
     state.chars = parseCharacters($('chars').value, state.chars);
@@ -1252,6 +1337,39 @@ test('importar rechaza todo el archivo', () => {
   ['x', 'null', '{}', JSON.stringify({version: 2, marks: []}),
    JSON.stringify({version: 1, marks: [good, {...good, date: '2026-02-30'}]}),
    JSON.stringify({version: 1, marks: [{...good, quantity: '3'}]})].forEach(t => throws(() => importMarks(t)));
+});
+
+const itemsReply = (...items) => reply(200, {items: items.map(([id, name, icon]) => ({ankama_id: id, name, image_urls: {icon}}))});
+
+test('fetchNames pide solo las listas que hacen falta y se queda con esos objetos', async () => {
+  const urls = [], days = [{...D('2027-03-10', 5, 1), icon: 'a.png'}, {...D('2027-03-11', 6, 1), icon: 'b.png'},
+    D('2027-03-12', 7, 1), {...D('2027-03-13', 8, 1), subtype: 'quest'}];
+  const r = await fetchNames(days, async (...a) => { urls.push(a); return itemsReply([5, 'Nuevo', 'a.png'], [6, 'Seis', 'c.png'], [99, 'Otro', 'd.png']); });
+  eq(urls, [['https://api.dofusdu.de/dofus3/v1/es/items/resources/all']]);
+  eq(r, {names: {5: {name: 'Nuevo'}, 6: {name: 'Seis', icon: 'c.png'}, 7: null}, failed: false});
+});
+test('fetchNames: una lista que falla no estropea las demás', async () => {
+  const days = [D('2027-01-01', 1, 1), {...D('2027-01-02', 2, 1), subtype: 'equipment'}];
+  for (const bad of [reply(500, {}), reply(200, {}), reply(200, {items: []}), reply(200, null)]) {
+    const r = await fetchNames(days, async url => url.includes('equipment') ? bad : itemsReply([1, 'Uno', '']));
+    eq(r, {names: {1: {name: 'Uno'}}, failed: true});
+  }
+  eq(await fetchNames(days, async () => { throw new TypeError('sin red'); }), {names: {}, failed: true});
+});
+test('store guarda los nombres y descarta los ilegibles', () => {
+  const s = memStorage(), names = {5: {name: 'Nuevo'}, 6: null};
+  createStore(() => s).saveNames(names); eq(createStore(() => s).loadNames(), names);
+  for (const bad of ['{roto', '[]', '{"5":{"name":3}}', '{"5":"x"}']) {
+    s.m[P + 'names'] = bad; const st = createStore(() => s); eq(st.loadNames(), {}); eq(st.problem, '');
+  }
+});
+test('los nombres ceden su sitio a las marcas y no alarman si no caben', () => {
+  const s = memStorage(), save = s.setItem, st = createStore(() => s), one = {'2026-01-01': {id: 1, qty: 1}};
+  s.setItem = (k, v) => { if (k !== P + 'names' && P + 'names' in s.m) throw new Error('lleno'); save(k, v); };
+  st.saveNames({5: {name: 'Nuevo'}}); st.saveMarks(one);
+  eq(JSON.parse(s.m[P + 'marks']), one); ok(st.savesMarks()); eq(st.problem, ''); eq(st.loadNames(), {});
+  s.setItem = () => { throw new Error('lleno'); };
+  st.saveNames({5: {name: 'Nuevo'}}); eq(st.problem, ''); eq(st.loadMarks(), one);
 });
 
 const week = () => ({'2026-01-01': D('2026-01-01', 1, 2), '2026-01-02': D('2026-01-02', 2, 5), '2026-01-03': D('2026-01-03', 1, 3)});

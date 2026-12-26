@@ -73,6 +73,7 @@ Todo este apartado es **[NUESTRO]** salvo donde se indica **[PEDIDO]**.
 - Se piden por rango y se guardan en `localStorage`, con claves que empiecen por `almanax-tracker:`.
 - Si el año ya está guardado, se muestra sin esperar a la red. Un botón "Actualizar datos" los vuelve a pedir.
 - Si una actualización falla, se conservan los datos anteriores.
+- El almanax trae nombres anticuados de algunos objetos. El nombre (y el icono, si es otro) se toma por id de `/dofus3/v1/es/items/{resources|consumables|equipment}/all`, y solo se guardan los que hacen falta, en `almanax-tracker:names`. El calendario no espera a esas listas; si fallan, se queda el nombre que haya y se avisa.
 - **[NUESTRO]** Si una actualización cambia el objeto o la cantidad de una fecha marcada como comprada, se quita esa marca y se muestra un aviso con las fechas afectadas.
 - Los días sin datos se muestran como "sin datos todavía" y no se guardan como datos definitivos, para que una actualización posterior los rellene.
 - El año 2027 termina en un tramo sin datos. Hay que comprobar qué responde un rango que cruza el final (puede ser 404 para todo el rango) y, si falla, pedir hasta el último día disponible o por meses. La fecha 2027-12-12 no debe quedar fija en el código como límite: la API puede publicar más días.
