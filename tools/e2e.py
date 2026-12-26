@@ -46,7 +46,7 @@ def seed(b, extra={}):
     """Guarda datos sintéticos y abre la aplicación. `extra` añade o sustituye claves, sin prefijo."""
     values = {f"year:{year}": days for year, days in synthetic_years().items()}
     # Objetos ya comprobados: sin esto se pedirían sus nombres al abrir.
-    values |= {"names": {item: None for item in (1, 2, 3, 5)}} | extra
+    values |= {"names-2": {item: None for item in (1, 2, 3, 5)}} | extra
     # Con ?test la aplicación no arranca, así que no pide nada ni pisa lo sembrado.
     b.open(URL + "?test")
     for key, value in values.items():
@@ -675,7 +675,7 @@ def check_names(b):
                     for date, day in days.items()} for year, days in synthetic_years().items()}
     marks = {stale: {"id": 33318, "qty": years[2027][stale]["qty"]}} | mark(other)
     current = [{"ankama_id": 33318, "name": "Extracto nuevo", "image_urls": {"icon": ICON.replace("gray", "navy")}}]
-    old_cache = {f"year:{year}": days for year, days in years.items()} | {"names": "", "marks": marks}
+    old_cache = {f"year:{year}": days for year, days in years.items()} | {"names-2": "", "marks": marks}
     warning = "#names-status"
 
     # Datos guardados antes de este cambio y sin red: el calendario funciona y lo dice.
@@ -707,21 +707,21 @@ def check_names(b):
     open_month(b, 2027, 3)
     equal([name(stale), b.eval("asked"), text(b, warning)], ["Extracto nuevo", 0, ""], "siguiente visita sin red")
     open_list(b, {key: old_cache[key] for key in ("year:2026", "year:2027")} | {
-        "names": {33318: {"name": "Extracto nuevo", "subtype": "breeding"}, 1: None, 2: None, 3: None, 5: None}}, today=stale)
+        "names-2": {33318: {"name": "Extracto nuevo", "subtype": "breeding"}, 1: None, 2: None, 3: None, 5: None}}, today=stale)
     equal(text(b, row(33318, ".name")), "Extracto nuevo", "nombre en la lista")
 
     # Al abrir con red, lo guardado se corrige solo.
     b.open(URL + "?test")
-    b.eval(f"localStorage.removeItem('{PREFIX}names')")
+    b.eval(f"localStorage.removeItem('{PREFIX}names-2')")
     b.open(URL)
     b.wait(f"document.querySelector('{warning} .error')")
     answer_api(b, None, current)
     b.eval("loadNames(); 0")
     b.wait("document.querySelector('#names-status').textContent === ''")
-    equal(b.eval(f"JSON.parse(localStorage.getItem('{PREFIX}names'))[33318].name"), "Extracto nuevo", "guardado")
+    equal(b.eval(f"JSON.parse(localStorage.getItem('{PREFIX}names-2'))[33318].name"), "Extracto nuevo", "guardado")
 
     # Actualizar vuelve a comprobar todos; si las listas fallan, vale el último nombre conocido.
-    seed(b, old_cache | {"names": {33318: {"name": "Intermedio", "subtype": "resources"}, 1: None, 2: None, 3: None, 5: None}})
+    seed(b, old_cache | {"names-2": {33318: {"name": "Intermedio", "subtype": "resources"}, 1: None, 2: None, 3: None, 5: None}})
     open_month(b, 2027, 3)
     equal(name(stale), "Intermedio", "nombre conocido")
     done = "!document.querySelector('#update').disabled"
@@ -742,7 +742,7 @@ def check_names(b):
     seed(b, old_cache)
     b.wait(f"document.querySelector('{warning} .error')")
     b.eval(f"""const save = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) {{
-        if (key === '{PREFIX}names') throw new Error('lleno'); save.call(this, key, value); }}; 0""")
+        if (key === '{PREFIX}names-2') throw new Error('lleno'); save.call(this, key, value); }}; 0""")
     answer_api(b, None, current)
     open_month(b, 2027, 3)
     b.click(f"{warning} button")
@@ -782,7 +782,7 @@ def check_categories(b):
     january = lambda: open_month(b, 2027, 1)
 
     b.viewport(1280, 900)
-    seed(b, {"year:2026": {}, "year:2027": year, "names": "", "marks": {}})
+    seed(b, {"year:2026": {}, "year:2027": year, "names-2": "", "marks": {}})
     january()
     b.wait("document.querySelector('#names-status .error')")
     equal(shown(), labels[:4] + ["Recurso", "Recurso"], "sin listas queda la categoría del almanax")
@@ -812,14 +812,26 @@ def check_categories(b):
     b.viewport(1280, 900)
     january()
 
-    # Con la API real: un extracto y una runa.
+    # Categorías guardadas antes de separar los grabados: se vuelven a pedir solas.
+    marks = {days[4]: {"id": 60, "qty": 1}}
+    old = {"60": {"name": "Grabado", "subtype": "resources"}}
+    seed(b, {"year:2026": {}, "year:2027": year, "names": old, "marks": marks})
+    january()
+    b.wait("document.querySelector('#names-status .error')")
+    answer_api(b, None, [{"ankama_id": 60, "name": "Grabado", "type": {"id": 149}}])
+    b.click("#names-status button")
+    b.wait(f"document.querySelector({json.dumps(cell(days[4], '.type'))}).textContent === 'Runa'")
+    equal([stored_marks(b), is_bought(b, days[4])], [marks, True], "marcas tras recategorizar")
+    equal(b.eval(f"localStorage.getItem('{PREFIX}names')"), None, "caché antigua retirada")
+
+    # Con la API real: un extracto, una runa y un grabado.
     b.block_api(False)
     b.open(URL + "?test")
     b.eval("localStorage.clear()")
     b.open(URL)
     open_month(b, 2027, 3)
     label = lambda date: f"document.querySelector({json.dumps(cell(date, '.type'))})?.textContent"
-    b.wait(f"{label('2027-03-10')} === 'Ganadería' && {label('2027-03-18')} === 'Runa'")
+    b.wait(f"{label('2027-03-10')} === 'Ganadería' && {label('2027-03-18')} === 'Runa' && {label('2027-03-23')} === 'Runa'")
     equal(b.eval(label("2027-03-17")), "Equipable", "la capa sigue siendo equipable")
     b.screenshot(SHOTS / "categorias-reales.png")
 

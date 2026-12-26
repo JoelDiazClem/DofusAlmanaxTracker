@@ -371,6 +371,7 @@ const TYPE_CATEGORIES = {
   140: 'rune', // Runa de trascendencia
   197: 'rune', // Runa astral
   274: 'rune', // Dracorruna
+  149: 'rune', // Grabado de forjamagia
 };
 
 function typeLabel(subtype) {
@@ -440,6 +441,8 @@ function mergeYear(old, fresh) {
 // Marcas y guardado
 // Una marca guarda qué se compró en una fecha: {id, qty}, con qty por personaje.
 const PREFIX = 'almanax-tracker:';
+// Cambiar la clave al cambiar TYPE_CATEGORIES: lo guardado lleva la categoría ya resuelta.
+const NAMES_KEY = 'names-2';
 const MAX_CHARS = 999;
 
 function setMark(marks, day, bought) {
@@ -493,7 +496,7 @@ function createStore(getStorage) {
     try {
       getStorage().setItem(PREFIX + key, value);
     } catch {
-      getStorage().removeItem(PREFIX + 'names');
+      getStorage().removeItem(PREFIX + NAMES_KEY);
       getStorage().setItem(PREFIX + key, value);
     }
   }
@@ -545,12 +548,13 @@ function createStore(getStorage) {
     },
     saveYear: (year, days) => write(`year:${year}`, JSON.stringify(days)),
     loadNames() {
-      const names = parseJson(read('names'));
+      try { getStorage().removeItem(PREFIX + 'names'); } catch { /* clave antigua: solo ocupa sitio */ }
+      const names = parseJson(read(NAMES_KEY));
       return isObject(names) && Object.values(names).every(isName) ? names : {};
     },
     // Si no caben no se avisa: no se pierde nada del usuario y se pedirán en la próxima visita.
     saveNames(names) {
-      try { getStorage().setItem(PREFIX + 'names', JSON.stringify(names)); } catch { /* ver arriba */ }
+      try { getStorage().setItem(PREFIX + NAMES_KEY, JSON.stringify(names)); } catch { /* ver arriba */ }
     },
   };
   return store;
@@ -1395,12 +1399,12 @@ test('fetchNames pide solo las listas que hacen falta y se queda con esos objeto
   eq(r, {names: {5: {name: 'Nuevo', subtype: 'resources'}, 6: {name: 'Seis', subtype: 'resources', icon: 'c.png'}, 7: null}, failed: false});
 });
 test('fetchNames separa ganadería y runas por el tipo del objeto', async () => {
-  const types = {1: 257, 2: 249, 3: 133, 4: 140, 5: 197, 6: 274, 7: 149, 8: undefined};
+  const types = {1: 257, 2: 249, 3: 133, 4: 140, 5: 197, 6: 274, 7: 149, 8: 999, 9: undefined};
   const days = Object.keys(types).map(id => D('2027-01-0' + id, Number(id), 1));
   const items = days.map(({id, name}) => ({ankama_id: id, name, type: types[id] && {id: types[id]}}));
   const {names} = await fetchNames(days, async () => reply(200, {items}));
   eq(Object.values(names).map(item => item.subtype),
-    ['breeding', 'breeding', 'rune', 'rune', 'rune', 'rune', 'resources', 'resources']);
+    ['breeding', 'breeding', 'rune', 'rune', 'rune', 'rune', 'rune', 'resources', 'resources']);
 });
 test('fetchNames: una lista que falla no estropea las demás', async () => {
   const days = [D('2027-01-01', 1, 1), {...D('2027-01-02', 2, 1), subtype: 'equipment'}];
@@ -1414,16 +1418,23 @@ test('store guarda los nombres y descarta los ilegibles', () => {
   const s = memStorage(), names = {5: {name: 'Nuevo', subtype: 'rune'}, 6: null};
   createStore(() => s).saveNames(names); eq(createStore(() => s).loadNames(), names);
   for (const bad of ['{roto', '[]', '{"5":{"name":3,"subtype":"rune"}}', '{"5":{"name":"Sin categoría"}}', '{"5":"x"}']) {
-    s.m[P + 'names'] = bad; const st = createStore(() => s); eq(st.loadNames(), {}); eq(st.problem, '');
+    s.m[P + 'names-2'] = bad; const st = createStore(() => s); eq(st.loadNames(), {}); eq(st.problem, '');
   }
 });
 test('los nombres ceden su sitio a las marcas y no alarman si no caben', () => {
   const s = memStorage(), save = s.setItem, st = createStore(() => s), one = {'2026-01-01': {id: 1, qty: 1}};
-  s.setItem = (k, v) => { if (k !== P + 'names' && P + 'names' in s.m) throw new Error('lleno'); save(k, v); };
+  s.setItem = (k, v) => { if (k !== P + 'names-2' && P + 'names-2' in s.m) throw new Error('lleno'); save(k, v); };
   st.saveNames({5: {name: 'Nuevo'}}); st.saveMarks(one);
   eq(JSON.parse(s.m[P + 'marks']), one); ok(st.savesMarks()); eq(st.problem, ''); eq(st.loadNames(), {});
   s.setItem = () => { throw new Error('lleno'); };
   st.saveNames({5: {name: 'Nuevo'}}); eq(st.problem, ''); eq(st.loadMarks(), one);
+});
+test('las categorías guardadas por una versión anterior se descartan sin tocar las marcas', () => {
+  const s = memStorage(), marks = '{"2026-03-23":{"id":26355,"qty":1}}';
+  s.m[P + 'marks'] = marks;
+  s.m[P + 'names'] = '{"26355":{"name":"Grabado de llovizna","subtype":"resources"}}';
+  eq(createStore(() => s).loadNames(), {});
+  eq([P + 'names' in s.m, s.m[P + 'marks']], [false, marks]);
 });
 
 const week = () => ({'2026-01-01': D('2026-01-01', 1, 2), '2026-01-02': D('2026-01-02', 2, 5), '2026-01-03': D('2026-01-03', 1, 3)});
