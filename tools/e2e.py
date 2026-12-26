@@ -88,10 +88,10 @@ def check_calendar(b):
     for month in range(1, 13):
         first = datetime.date(2026, month, 1)
         days = (datetime.date(2026 + month // 12, month % 12 + 1, 1) - first).days
-        equal(b.eval("document.querySelectorAll('.day').length"), days, f"días del mes {month}")
+        equal(b.eval("document.querySelectorAll('.day:not(.is-adjacent)').length"), days, f"días del mes {month}")
         column = b.eval("""(() => {
             const grid = document.querySelector('#grid').getBoundingClientRect();
-            const day = document.querySelector('.day').getBoundingClientRect();
+            const day = document.querySelector('.day:not(.is-adjacent)').getBoundingClientRect();
             return Math.round((day.left - grid.left) / (grid.width / 7)); })()""")
         equal(column, first.weekday(), f"columna del día 1 del mes {month}")
         if month < 12:
@@ -127,6 +127,88 @@ def check_calendar(b):
     broken = "document.querySelector('[data-date=\"2026-01-05\"] img')"
     b.wait(f"getComputedStyle({broken}).visibility === 'hidden'")
     equal(b.eval(f"{broken}.getBoundingClientRect().width"), 32, "hueco del icono roto")
+
+
+def open_month(b, year, month):
+    b.eval(f"goTo({year}, {month - 1}); 0")
+
+
+def adjacent(b):
+    """Fechas de los meses vecinos que se ven."""
+    return b.eval("[...document.querySelectorAll('.is-adjacent')].filter(d => d.offsetParent).map(d => d.dataset.date)")
+
+
+def check_adjacent(b):
+    """Los días de los meses vecinos completan las semanas, apagados pero igual de útiles."""
+    b.block_api(True)
+    b.viewport(1280, 1000)
+    seed(b, {"chars": "2", "marks": mark("2026-12-29")})
+    b.eval("window.today = () => '2027-01-13'; 0")
+    open_month(b, 2027, 1)
+    december = dates_between("2026-12-28", "2026-12-31")
+    equal(adjacent(b), december, "vecinos de enero de 2027")
+    equal(b.eval("document.querySelectorAll('#grid > *').length"), 35, "celdas de enero de 2027")
+    day = sown()[december[0]]
+    equal([text(b, cell(december[0], part)) for part in (".name", ".qty", ".buy")],
+          [day["name"], f"×{day['qty'] * 2}", "Comprado"], "contenido de un día vecino")
+    equal(text(b, cell(december[0], ".head")), "lun 28 de diciembre, mes anterior", "texto para lectores de pantalla")
+    equal(b.eval(f"document.querySelector({json.dumps(cell(december[0], '.head'))}).innerText.includes('28')"), True, "número")
+    equal(is_bought(b, december[1]), True, "marca previa en un día vecino")
+    b.click(cell(december[0], ".bought"))
+    equal(stored_marks(b), marks_for(december[:2]), "marca desde un día vecino")
+    b.click(cell(december[0], ".name"))
+    b.wait("document.querySelector('.copied')")
+    equal(pasted(b), day["name"], "nombre copiado de un día vecino")
+    for scheme in ("light", "dark"):
+        b.scheme(scheme)
+        color = "getComputedStyle(document.querySelector({})).color"
+        equal(b.eval(color.format(json.dumps(cell(december[2], ".qty"))) + " !== "
+                     + color.format(json.dumps(cell("2027-01-04", ".qty")))), True, f"vecino apagado en {scheme}")
+        b.screenshot(SHOTS / f"vecinos-1280-{scheme}.png")
+    b.viewport(390, 844)
+    equal(adjacent(b), [], "sin vecinos en móvil")
+    b.screenshot(SHOTS / "vecinos-390.png")
+    b.viewport(899, 800)
+    equal(adjacent(b), [], "sin vecinos en dos columnas")
+    b.viewport(1280, 1000)
+
+    open_month(b, 2026, 12)
+    equal(adjacent(b), ["2026-11-30"] + dates_between("2027-01-01", "2027-01-03"), "vecinos de diciembre de 2026")
+    equal(text(b, cell("2027-01-01", ".head")), "vie 1 de enero, mes siguiente", "mes siguiente")
+    open_month(b, 2027, 2)
+    equal(adjacent(b), [], "febrero de 2027 llena sus semanas")
+    # Fuera de los años con datos, solo el número.
+    for year, month, dates in ((2026, 1, dates_between("2025-12-29", "2025-12-31") + ["2026-02-01"]),
+                               (2027, 12, ["2027-11-29", "2027-11-30", "2028-01-01", "2028-01-02"])):
+        open_month(b, year, month)
+        equal(adjacent(b), dates, f"vecinos de {month} de {year}")
+        for date in dates:
+            equal(b.eval(f"document.querySelector({json.dumps(cell(date))}).children.length"),
+                  6 if date[:4] in ("2026", "2027") else 1, f"partes de {date}")
+
+    # Hoy se marca y se busca en su mes, aunque también se vea como vecino.
+    b.eval("window.today = () => '2026-12-30'; 0")
+    b.click("#today")
+    equal(b.eval("[...document.querySelectorAll('.is-today:not(.is-adjacent)')].map(d => d.dataset.date)"),
+          ["2026-12-30"], "hoy en su mes")
+
+    # El año vecino falla o tarda: el mes sigue entero y lo dice solo en esos días.
+    seed(b, {"year:2026": "null"})
+    b.eval("""state.years = {}; window.held = []; window.fetch = () => new Promise((_, no) => held.push(no)); 0""")
+    open_month(b, 2027, 1)
+    own = "document.querySelectorAll('.day:not(.is-adjacent) .name').length"
+    equal([b.eval(own), text(b, "#status"), text(b, cell(december[0], ".no-data"))], [31, "", "Cargando…"], "vecino cargando")
+    b.eval("held.forEach(no => no(new TypeError('x')))")
+    b.wait(f"!document.querySelector({json.dumps(cell(december[0], '.no-data'))}).textContent.includes('Cargando')")
+    equal([b.eval(own), text(b, "#status"), text(b, cell(december[0], ".no-data"))],
+          [31, "", "No se ha podido cargar"], "vecino con error")
+    b.screenshot(SHOTS / "vecinos-error.png")
+    answer = json.dumps(json.dumps([{"date": december[0], "tribute": {"quantity": 7, "item": {
+        "ankama_id": 99, "name": "Nuevo", "subtype": "resources"}}}]))
+    b.eval(f"window.fetch = async () => new Response({answer}); 0")
+    b.click("#update")
+    b.wait(f"document.querySelector({json.dumps(cell(december[0], '.name'))})")
+    equal(text(b, cell(december[0], ".name")), "Nuevo", "vecino recuperado al actualizar")
 
 
 def check_states(b):
@@ -167,7 +249,7 @@ def check_states(b):
     while not b.eval("document.querySelector('#prev').disabled"):
         b.click("#prev")
     equal("Sin datos todavía" in text(b, "[data-date='2026-01-01']"), True, "día sin datos")
-    equal(b.eval("document.querySelectorAll('.day .name').length"), 30, "días con datos sin conexión")
+    equal(b.eval("document.querySelectorAll('.day:not(.is-adjacent) .name').length"), 30, "días con datos sin conexión")
 
 
 def seeded_day(qty):
@@ -361,11 +443,13 @@ def check_update(b):
     equal(b.eval("document.activeElement.id"), "update", "foco tras el error")
     b.screenshot(SHOTS / "actualizar-error.png")
 
+    # Diciembre y enero abren dos años, así que puede haber dos peticiones retenidas.
     # Respuesta retenida que solo cambia el día marcado: lo que se marque mientras tanto se conserva.
     day = {"date": marked, "tribute": {"quantity": 7, "item": {
         "ankama_id": 99, "name": "Nuevo", "subtype": "resources", "image_urls": {"icon": ICON}}}}
-    b.eval(f"""window.realFetch = fetch; window.fetch = () => new Promise(done => {{
-        window.answer = () => done(new Response({json.dumps(json.dumps([day]))})); }}); 0""")
+    b.eval(f"""window.realFetch = fetch; window.held = []; window.answer = () => held.forEach(send => send());
+        window.fetch = () => new Promise(done => {{
+            held.push(() => done(new Response({json.dumps(json.dumps([day]))}))); }}); 0""")
     b.click("#update-status button")
     equal(text(b, "#update-status"), "Actualizando…", "texto mientras actualiza")
     equal(b.eval("document.querySelector('#update').disabled"), True, "botón desactivado")
@@ -469,7 +553,8 @@ def check_no_shift(b):
         b.viewport(width, 800)
         seed(b, {"marks": mark(marked)})
         before = b.eval(top)
-        b.eval("window.fetch = () => new Promise((_, no) => { window.fail = () => no(new TypeError('x')); }); 0")
+        b.eval("window.held = []; window.fail = () => held.forEach(no => no(new TypeError('x')));"
+               " window.fetch = () => new Promise((_, no) => held.push(no)); 0")
         b.click("#update")
         equal(text(b, "#update-status"), "Actualizando…", "actualizando")
         equal(b.eval(top), before, f"calendario quieto al actualizar a {width}")
@@ -521,8 +606,8 @@ def check_open_today(b):
     answer = json.dumps(json.dumps([{"date": date, "tribute": {"quantity": day["qty"], "item": {
         "ankama_id": day["id"], "name": day["name"], "subtype": day["subtype"]}}}
         for date, day in synthetic_years()[year].items()]))
-    b.eval(f"""localStorage.clear(); state.years = {{}}; window.fetch = () => new Promise(done => {{
-        window.answer = () => done(new Response({answer})); }}); showToday(); 0""")
+    b.eval(f"""localStorage.clear(); state.years = {{}}; window.fetch = url => new Promise(done => {{
+        if (url.includes('={year}-')) window.answer = () => done(new Response({answer})); }}); showToday(); 0""")
     equal(b.eval("document.querySelectorAll('.day').length"), 0, "sin días mientras carga")
     b.eval("answer()")
     b.wait("document.querySelector('.is-today')")

@@ -108,6 +108,12 @@ html:has(#alerts > :not(:empty, [hidden], .is-past)) { scroll-padding-bottom: 40
   background: var(--surface);
 }
 .day.is-today { scroll-margin: 16px 0; border: 2px solid var(--accent); padding: 7px 7px 0; } /* Hoy es el foco de la pantalla; la palabra evita depender del color. */
+/* Los días de los meses vecinos se funden con el fondo: completan la semana sin competir con el mes. */
+.is-adjacent { border-color: color-mix(in srgb, var(--line) 45%, var(--bg)); background: var(--bg); }
+.is-adjacent :is(.head, .name, .qty, .buy) { color: var(--muted); }
+.is-adjacent .qty { font-weight: 400; }
+.is-adjacent img { opacity: .55; }
+.is-adjacent .copied { background: var(--bg); color: var(--text); }
 .head { grid-area: head; }
 .head strong { color: var(--accent); }
 .day img, .row img { grid-area: icon; width: 32px; height: 32px; }
@@ -157,7 +163,7 @@ img.is-missing { visibility: hidden; }
 @media (max-width: 899px) {
   /* Siete columnas no caben con nombres legibles: el mes pasa a ser una lista de días, en dos
      columnas mientras quepan para que la cantidad no quede lejos del nombre. */
-  #weekdays, .blank { display: none; }
+  #weekdays, .is-adjacent { display: none; } /* Sin semanas no hay huecos que llenar. */
   #grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .day { grid-template: "head head buy" auto "icon name qty" auto "icon type qty" auto / 32px minmax(0, 1fr) auto; padding: 0 12px 8px; }
   .day.is-today { padding: 0 11px 7px; }
@@ -270,14 +276,14 @@ function datesBetween(from, to) {
   return dates;
 }
 
+// Semanas enteras: incluye los días de los meses vecinos que completan la primera y la última.
 function monthGrid(year, month0) {
-  const lead = (new Date(year, month0, 1).getDay() + 6) % 7; // lunes = 0
-  const length = new Date(year, month0 + 1, 0).getDate();
-  const cells = Array(lead).fill(null);
-  for (let day = 1; day <= length; day++) cells.push(ymd(new Date(year, month0, day)));
-  while (cells.length % 7) cells.push(null);
-  return cells;
+  const first = new Date(year, month0, 1), last = new Date(year, month0 + 1, 0);
+  const weekday = d => (d.getDay() + 6) % 7; // lunes = 0
+  return datesBetween(addDays(ymd(first), -weekday(first)), addDays(ymd(last), 6 - weekday(last)));
 }
+
+const yearOf = date => Number(date.slice(0, 4));
 
 function initialView(today) {
   const d = parseYmd(today), year = d.getFullYear();
@@ -519,6 +525,7 @@ const formatDate = (options) => {
   return date => format.format(parseYmd(date));
 };
 const monthName = formatDate({month: 'long', year: 'numeric'});
+const monthOnly = formatDate({month: 'long'});
 const weekdayShort = formatDate({weekday: 'short'});
 const dayAndMonth = formatDate({day: 'numeric', month: 'long'});
 const fullDate = formatDate({day: 'numeric', month: 'long', year: 'numeric'});
@@ -713,9 +720,12 @@ async function onNameClick({currentTarget: button}) {
 }
 
 // Repinta en el acto; la promesa se cumple cuando el año está cargado o ha fallado.
+// No espera al año vecino que asome en la primera o la última semana.
 function goTo(year, month) {
   Object.assign(state, {year, month});
   const loaded = ensureYear(year);
+  const shown = monthGrid(year, month).map(yearOf);
+  YEARS.filter(other => other !== year && shown.includes(other)).forEach(ensureYear);
   render();
   return loaded;
 }
@@ -767,8 +777,11 @@ function renderIcon(src) {
   return img;
 }
 
-function renderDay(date, day) {
-  const isToday = date === today();
+const NO_DATA = {ready: 'Sin datos todavía', loading: 'Cargando…', error: 'No se ha podido cargar'};
+
+function renderDay(date) {
+  const isToday = date === today(), year = state.years[yearOf(date)], day = year?.days[date];
+  const shownMonth = ymd(new Date(state.year, state.month, 1)).slice(0, 7), month = date.slice(0, 7);
   const head = el('div', {className: 'head'},
     el('span', {className: 'weekday sr-only'}, `${weekdayShort(date)} `),
     el('time', {dateTime: date}, String(parseYmd(date).getDate())));
@@ -779,8 +792,14 @@ function renderDay(date, day) {
     cell.classList.add('is-today');
     cell.setAttribute('aria-current', 'date');
   }
+  if (month !== shownMonth) {
+    cell.classList.add('is-adjacent');
+    head.append(el('span', {className: 'sr-only'},
+      ` de ${monthOnly(date)}, mes ${month < shownMonth ? 'anterior' : 'siguiente'}`));
+  }
+  if (!YEARS.includes(yearOf(date))) return cell;
   if (!day) {
-    cell.append(el('p', {className: 'no-data'}, 'Sin datos todavía'));
+    cell.append(el('p', {className: 'no-data'}, NO_DATA[year.status]));
     return cell;
   }
   const bought = el('input', {type: 'checkbox', className: 'bought', checked: Boolean(state.marks[date])});
@@ -937,8 +956,7 @@ function renderCalendar() {
   $('status').replaceChildren(...renderLoad([state.year], `Cargando el calendario de ${state.year}…`,
     $('status'), () => goTo(state.year, state.month)));
   $('weekdays').hidden = !ready;
-  $('grid').replaceChildren(...(ready ? monthGrid(state.year, state.month) : []).map(date =>
-    date ? renderDay(date, entry.days[date]) : el('li', {className: 'blank', ariaHidden: 'true'})));
+  $('grid').replaceChildren(...(ready ? monthGrid(state.year, state.month) : []).map(renderDay));
 }
 
 function loadSaved() {
@@ -1051,9 +1069,12 @@ test('datesBetween incluye extremos', () => {
   eq(datesBetween('2027-01-02', '2027-01-01'), []);
   eq(datesBetween('2026-01-01', '2026-12-31').length, 365);
 });
-test('monthGrid empieza en lunes', () => {
-  const g = monthGrid(2026, 11); // 1 de diciembre de 2026 es martes
-  eq(g.slice(0, 2), [null, '2026-12-01']); eq(g.length % 7, 0); eq(g.filter(Boolean).length, 31);
+test('monthGrid completa las semanas con los meses vecinos', () => {
+  const g = monthGrid(2027, 0); // 1 de enero de 2027 es viernes y el 31, domingo
+  eq(g.slice(0, 5), ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01']);
+  eq([g.length, g[34]], [35, '2027-01-31']);
+  eq(monthGrid(2026, 11).slice(-4), ['2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03']);
+  eq(monthGrid(2027, 1), datesBetween('2027-02-01', '2027-02-28')); // empieza en lunes y acaba en domingo
 });
 test('initialView se ajusta a los años disponibles', () => {
   eq(initialView('2026-12-26'), {year: 2026, month: 11});
