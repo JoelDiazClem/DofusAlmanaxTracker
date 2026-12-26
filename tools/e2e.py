@@ -222,6 +222,72 @@ def check_adjacent(b):
     equal(text(b, cell(december[0], ".name")), "Nuevo", "vecino recuperado al actualizar")
 
 
+# Contraste entre el texto de un elemento y el fondo que se ve detrás, con los colores ya pintados.
+PAINTED = """((selector, behind) => {
+    const pen = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d');
+    const el = document.querySelector(selector), back = [];
+    for (let e = document.querySelector(behind); e; e = e.parentElement) back.unshift(getComputedStyle(e).backgroundColor);
+    const light = colors => {
+        colors.forEach(color => { pen.fillStyle = color; pen.fillRect(0, 0, 1, 1); });
+        const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map(c => c / 255)
+            .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const [lo, hi] = [light(back), light([...back, getComputedStyle(el).color])].sort((a, b) => a - b);
+    return (hi + 0.05) / (lo + 0.05);
+})"""
+
+
+def readable(b, selector, where, behind=None):
+    """`behind`: lo que tiene detrás, si no son sus propios ancestros."""
+    ratio = b.eval(f"{PAINTED}({json.dumps(selector)}, {json.dumps(behind or selector)})")
+    if ratio < 4.5:
+        raise AssertionError(f"contraste de {selector} {where}: {ratio:.2f}")
+
+
+def check_day_header(b):
+    """El número del día encabeza la celda, grande y separado del objeto."""
+    b.block_api(True)
+    seed(b)
+    b.eval("window.today = () => '2027-01-13'; 0")
+    plain, today, neighbour = "2027-01-12", "2027-01-13", "2026-12-29"
+    style = lambda date, part, prop: b.eval(
+        f"getComputedStyle(document.querySelector({json.dumps(cell(date, part))})).{prop}")
+    for scheme in ("light", "dark"):
+        b.scheme(scheme)
+        for width in (1280, 900, 700, 390):
+            where = f"a {width} en {scheme}"
+            b.viewport(width, 844)
+            open_month(b, 2027, 1)
+            for date in [plain, today] + [neighbour] * (width >= 900):
+                equal(float(style(date, "time", "fontSize")[:-2]) >= 26, True, f"tamaño del día {where}")
+                box = b.eval(f"""(() => {{
+                    const day = document.querySelector({json.dumps(cell(date))});
+                    const rect = part => day.querySelector(part).getBoundingClientRect();
+                    const all = day.getBoundingClientRect(), head = rect('.head');
+                    return [all.width - head.width, head.top - all.top].every(gap => gap >= 0 && gap <= 4)
+                        && {['.name', '.qty', '.type'] + ['.icon'] * (width != 900)}.every(part => rect(part).top >= head.bottom); }})()""")
+                equal(box, True, f"cabecera a lo ancho y encima del objeto, {date} {where}")
+                readable(b, cell(date, "time"), where)
+                readable(b, cell(date, ".buy"), where, cell(date, ".head") if width < 900 else None)
+            equal([int(style(date, "time", "fontWeight")) >= 700 for date in (plain, today)], [True, True], "negrita")
+            readable(b, cell(today, "strong"), where)
+            if width == 900:
+                equal(b.eval(f"""(part => part('strong').right < part('.icon').left)(part =>
+                    document.querySelector({json.dumps(cell(today))}).querySelector(part).getBoundingClientRect())"""),
+                      True, "el icono no tapa «Hoy»")
+            equal(style(today, ".head", "backgroundColor") != style(plain, ".head", "backgroundColor"), True,
+                  f"hoy distinto {where}")
+            if width >= 900:
+                equal(int(style(neighbour, "time", "fontWeight")) < 700, True, "vecino apagado")
+            else:
+                equal(b.eval(f"document.querySelector({json.dumps(cell(plain, '.head'))}).innerText.split(/\\s+/)"),
+                      ["mar", "12"], f"día de la semana {where}")
+                equal(float(style(plain, ".weekday", "fontSize")[:-2]) >= 16, True, "tamaño del día de la semana")
+                readable(b, cell(today, ".weekday"), where)
+            b.screenshot(SHOTS / f"dia-{width}-{scheme}.png")
+
+
 def check_mark_month(b):
     """Un botón marca los días del mes que se ve; si ya lo están todos, los desmarca tras confirmar."""
     b.block_api(True)
@@ -1217,7 +1283,7 @@ def check_layout(b):
     backgrounds = []
     for scheme in ("light", "dark"):
         b.scheme(scheme)
-        for width, columns in ((1280, 7), (900, 7), (899, 2), (700, 2), (600, 2), (360, 1)):
+        for width, columns in ((1280, 7), (1100, 7), (900, 7), (899, 2), (700, 2), (600, 2), (360, 1)):
             b.viewport(width, 800)
             where = f"{width} {scheme}"
             layout = b.eval(LAYOUT)

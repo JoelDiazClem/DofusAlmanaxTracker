@@ -14,6 +14,7 @@
   --text: #1d1c19;
   --muted: #55524a;
   --line: #7d796d;
+  --band: #e6e2d6;
   --accent: #7a4b00;
   --warn: #8a1c1c;
   /* Una franja por categoría (fondo y texto): se distinguen sin usar el ocre de hoy ni el rojo de error. */
@@ -29,6 +30,7 @@
     --text: #ecebe6;
     --muted: #b4b1a7;
     --line: #807c72;
+    --band: #38362f;
     --accent: #f0b54a;
     --warn: #ff9d94;
     --equip-bg: #14305a; --equip-text: #cfe2ff;
@@ -109,23 +111,37 @@ html:has(#alerts > :not(:empty, [hidden], .is-past)) { scroll-padding-bottom: 40
 .day {
   display: grid;
   /* El nombre ocupa todo el ancho para que no se parta a 900 px. */
-  grid-template: "head icon" auto "name name" 1fr "qty qty" auto "type type" auto "buy buy" auto / minmax(0, 1fr) 32px;
+  grid-template: "head head" auto "name name" 1fr "qty icon" auto "type type" auto "buy buy" auto / minmax(0, 1fr) 32px;
   column-gap: 8px;
   align-items: center;
-  padding: 8px 8px 0;
+  padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: 4px; /* Esquina discreta y sin sombra: es una hoja, no una tarjeta flotante. */
   background: var(--surface);
 }
-.day.is-today { scroll-margin: 16px 0; border: 2px solid var(--accent); padding: 7px 7px 0; } /* Hoy es el foco de la pantalla; la palabra evita depender del color. */
+.day.is-today { scroll-margin: 16px 0; border: 2px solid var(--accent); padding: 0 7px; } /* Hoy es el foco de la pantalla; la palabra evita depender del color. */
 /* Los días de los meses vecinos se funden con el fondo: completan la semana sin competir con el mes. */
 .is-adjacent { border-color: color-mix(in srgb, var(--line) 45%, var(--bg)); background: var(--bg); }
 .is-adjacent :is(.head, .name, .qty, .buy) { color: var(--muted); }
 .is-adjacent .qty { font-weight: 400; }
 .is-adjacent img { opacity: .55; }
 .is-adjacent .copied { background: var(--bg); color: var(--text); }
-.head { grid-area: head; }
-.head strong { color: var(--accent); }
+/* El día es lo primero que se busca: encabeza la celda en una banda propia, de borde a borde. */
+.head {
+  grid-area: head;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 -8px 8px;
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 3px 3px 0 0;
+  background: var(--band);
+}
+.head time { font-size: 1.75rem; font-weight: 700; line-height: 1.2; }
+.is-today .head { margin: 0 -7px 8px; border-color: var(--accent); border-radius: 1px 1px 0 0; background: var(--accent); color: var(--bg); }
+.is-adjacent .head { border-color: inherit; background: none; }
+.is-adjacent time { font-weight: 400; }
 .day img, .row img { grid-area: icon; width: 32px; height: 32px; }
 img.is-missing { visibility: hidden; }
 .name {
@@ -177,6 +193,12 @@ img.is-missing { visibility: hidden; }
 /* Tapa el tipo, lo único que no hace falta mientras se compra, y no ensancha su columna. */
 .row .copied { grid-area: type; width: 0; min-width: 100%; padding: 4px 0; }
 
+@media (max-width: 1099px) { /* Junto a la cantidad no cabe: el icono sube a la banda del día. */
+  .day { grid-template-areas: "head head" "name name" "qty qty" "type type" "buy buy"; }
+  .day .icon { grid-area: 1 / 2; align-self: start; margin-top: 3px; }
+  .head { gap: 4px; }
+  .head strong { font-size: .8125rem; }
+}
 @media (max-width: 899px) {
   /* Siete columnas no caben con nombres legibles: el mes pasa a ser una lista de días, en dos
      columnas mientras quepan para que la cantidad no quede lejos del nombre. */
@@ -184,11 +206,17 @@ img.is-missing { visibility: hidden; }
   #grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .day { grid-template: "head head buy" auto "icon name qty" auto "icon type qty" auto / 32px minmax(0, 1fr) auto; padding: 0 12px 8px; }
   .day.is-today { padding: 0 11px 7px; }
-  .day:has(.no-data) { padding-top: 8px; }
+  .head, .is-today .head { grid-column: 1 / -1; gap: 6px; min-height: 44px; margin-inline: -12px; padding: 4px 12px; }
+  .head strong { font-size: 1rem; }
+  .is-today .head { margin-inline: -11px; padding-inline: 11px; }
+  .day .icon { grid-area: icon; align-self: center; margin-top: 0; }
+  .day .buy { align-self: start; } /* Comparte la banda del día. */
+  .is-today .buy { color: var(--bg); }
+  .is-today .bought { outline-color: var(--bg); } /* El foco ocre no se vería sobre la banda de hoy. */
   .no-data { grid-column: 1 / -1; }
   .name { font-size: 1rem; }
   .copied { grid-column: 1 / 3; } /* La casilla está en esta fila y no se tapa. */
-  .weekday { position: static; width: auto; height: auto; clip-path: none; }
+  .weekday { position: static; width: auto; height: auto; clip-path: none; font-size: 1.125rem; font-weight: 600; }
 }
 @media (max-width: 599px) {
   #month-title { order: -1; width: 100%; text-align: left; }
@@ -882,7 +910,7 @@ function listYears() {
 }
 
 function renderIcon(src) {
-  const img = el('img', {width: 32, height: 32, alt: ''});
+  const img = el('img', {className: 'icon', width: 32, height: 32, alt: ''});
   const hide = () => img.classList.add('is-missing');
   img.onerror = hide;
   if (src) img.src = src; else hide();
