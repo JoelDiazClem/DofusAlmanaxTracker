@@ -73,7 +73,14 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
 #chars { width: 5.5rem; cursor: text; }
 #chars-hint { margin-right: 16px; color: var(--muted); font-size: .875rem; }
 #update-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-#update-status p { margin: 0; }
+#update-status p, #backup-status p { margin: 0; }
+.tabs, .backup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* La copia se usa poco: apartada de las vistas. El mensaje va en su propia línea para no mover
+   los botones; vacío no debe ocupar sitio, pero sigue presente para los lectores de pantalla. */
+.views-row { align-items: flex-start; }
+.backup { flex: 1 1 19rem; justify-content: flex-end; }
+#backup-status { flex-basis: 100%; text-align: right; }
+#backup-status:empty { margin-top: -8px; }
 
 #status:not(:empty) { padding: 32px 0; }
 #status p, #list-status p { margin: 0 0 12px; }
@@ -161,6 +168,8 @@ img.is-missing { visibility: hidden; }
 @media (max-width: 599px) {
   #month-title { order: -1; width: 100%; text-align: left; }
   .year { margin-left: 0; }
+  .backup { justify-content: flex-start; }
+  #backup-status { text-align: left; }
 }
 @media (max-width: 759px) { /* Con menos ancho, en una sola línea los nombres se parten a media palabra. */
   .row { grid-template: "buy buy days qty" auto "icon name type type" auto / 32px minmax(0, 1fr) auto auto; column-gap: 8px; }
@@ -177,10 +186,18 @@ img.is-missing { visibility: hidden; }
     <button type="button" id="update">Actualizar datos</button>
     <div id="update-status" role="status"></div>
   </div>
-  <nav class="toolbar" aria-label="Vistas">
-    <button type="button" id="tab-cal" aria-pressed="true">Calendario</button>
-    <button type="button" id="tab-list" aria-pressed="false">Lista de compra</button>
-  </nav>
+  <div class="toolbar views-row">
+    <nav class="tabs" aria-label="Vistas">
+      <button type="button" id="tab-cal" aria-pressed="true">Calendario</button>
+      <button type="button" id="tab-list" aria-pressed="false">Lista de compra</button>
+    </nav>
+    <div class="backup">
+      <button type="button" id="export">Exportar marcas</button>
+      <button type="button" id="import">Importar marcas</button>
+      <input type="file" id="import-file" accept=".json,application/json" hidden>
+      <div id="backup-status" role="status"></div>
+    </div>
+  </div>
 </header>
 <main>
   <p id="storage-warning" role="alert" hidden></p>
@@ -493,7 +510,12 @@ function setYearDays(year, days) {
   state.marks = marks;
   if (!removed.length) return;
   store.saveMarks(marks);
-  removed.forEach(date => removedDates.add(date));
+  noteRemoved(removed);
+}
+
+function noteRemoved(dates) {
+  if (!dates.length) return;
+  dates.forEach(date => removedDates.add(date));
   renderNotice();
 }
 
@@ -537,6 +559,38 @@ async function refresh() {
   }
   // Al desactivar el botón se pierde el foco; se devuelve si el usuario no lo ha movido.
   if (hadFocus && [button, document.body].includes(document.activeElement)) button.focus({preventScroll: true});
+}
+
+// Copia de seguridad
+function downloadMarks() {
+  $('backup-status').replaceChildren();
+  const url = URL.createObjectURL(new Blob([exportMarks(store.loadMarks())], {type: 'application/json'}));
+  el('a', {href: url, download: `almanax-marcas-${today()}.json`}).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000); // revocarla en el acto puede cortar la descarga
+}
+
+async function chooseBackup() {
+  const input = $('import-file'), [file] = input.files, status = $('backup-status');
+  if (!file) return;
+  input.value = ''; // para que elegir otra vez el mismo archivo vuelva a avisar
+  status.replaceChildren();
+  let marks;
+  try {
+    marks = importMarks(await file.text());
+  } catch {
+    status.replaceChildren(el('p', {className: 'error'}, `${BAD_BACKUP} No se ha cambiado nada.`));
+    return;
+  }
+  const current = Object.keys(store.loadMarks()).length;
+  const incoming = Object.keys(marks).length;
+  if (!confirm(`Ahora tienes ${current} marcas. El archivo trae ${incoming}. ¿Sustituir las actuales?`)) return;
+  // Se contrasta con todos los años guardados, también los que aún no se han abierto.
+  const days = Object.assign({}, ...YEARS.map(year =>
+    state.years[year]?.status === 'ready' ? state.years[year].days : store.loadYear(year)));
+  const checked = reconcile(marks, days);
+  noteRemoved(checked.removed);
+  setMarks(checked.marks);
+  status.replaceChildren(el('p', {}, 'Marcas importadas.'));
 }
 
 // Copiar
@@ -804,6 +858,9 @@ function start() {
   };
   $('chars').onchange = () => { $('chars').value = state.chars; };
   $('update').onclick = refresh;
+  $('export').onclick = downloadMarks;
+  $('import').onclick = () => $('import-file').click();
+  $('import-file').onchange = chooseBackup;
   addEventListener('storage', ({key}) => {
     // Sin clave, la otra pestaña lo ha borrado todo.
     if (![null, `${PREFIX}marks`, `${PREFIX}chars`].includes(key)) return;

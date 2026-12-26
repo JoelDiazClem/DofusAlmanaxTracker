@@ -95,6 +95,8 @@ class Browser:
         self._last_id = 0
         self._loaded = False
         self._errors = []
+        self._accept = False
+        self.dialogs = []  # texto de cada diálogo que ha abierto la página
         try:
             self._ws = WebSocket(self._page_url())
             for domain in ("Page", "Runtime", "Network"):
@@ -134,20 +136,29 @@ class Browser:
         raise TimeoutError("Edge no abrió el puerto de depuración")
 
     def _send(self, method, **params):
-        self._last_id += 1
-        self._ws.send(json.dumps({"id": self._last_id, "method": method, "params": params}))
+        sent = self._post(method, params)
         while True:
             message = json.loads(self._ws.receive())
-            if message.get("id") == self._last_id:
+            if message.get("id") == sent:
                 if "error" in message:
                     raise RuntimeError(f"{method}: {message['error']['message']}")
                 return message["result"]
             self._on_event(message)
 
+    def _post(self, method, params):
+        """Envía sin esperar la respuesta y devuelve su id."""
+        self._last_id += 1
+        self._ws.send(json.dumps({"id": self._last_id, "method": method, "params": params}))
+        return self._last_id
+
     def _on_event(self, message):
         method, params = message.get("method"), message.get("params", {})
         if method == "Page.loadEventFired":
             self._loaded = True
+        elif method == "Page.javascriptDialogOpening":
+            # La página está detenida hasta que se responda, así que no se puede esperar al que llama.
+            self.dialogs.append(params["message"])
+            self._post("Page.handleJavaScriptDialog", {"accept": self._accept})
         elif method == "Runtime.exceptionThrown":
             details = params["exceptionDetails"]
             self._errors.append(details.get("exception", {}).get("description") or details["text"])
@@ -216,6 +227,21 @@ class Browser:
 
     def block_api(self, on):
         self._send("Network.setBlockedURLs", urls=["*api.dofusdu.de*"] if on else [])
+
+    def answer_dialogs(self, accept):
+        """Respuesta a los próximos diálogos; sin llamarlo se cancelan."""
+        self._accept = accept
+
+    def downloads_to(self, directory):
+        self._send("Page.setDownloadBehavior", behavior="allow", downloadPath=str(directory))
+
+    def set_file(self, selector, path):
+        """Elige un archivo en un input de tipo file, como haría el selector del sistema."""
+        root = self._send("DOM.getDocument")["root"]["nodeId"]
+        node = self._send("DOM.querySelector", nodeId=root, selector=selector)["nodeId"]
+        if not node:
+            raise LookupError(f"no existe {selector}")
+        self._send("DOM.setFileInputFiles", files=[str(path)], nodeId=node)
 
     def screenshot(self, path):
         data = self._send("Page.captureScreenshot", format="png")["data"]

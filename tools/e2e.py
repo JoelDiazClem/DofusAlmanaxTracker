@@ -4,6 +4,7 @@ import json
 import pathlib
 import sys
 import tempfile
+import time
 import traceback
 
 from cdp import Browser
@@ -602,6 +603,117 @@ def check_list_states(b):
     b.eval("answer()")
     b.wait("document.querySelector('.row')")
     equal([text(b, "#list-status"), rows(b)], ["", expected_rows(LIST_TODAY, "2027-01-01", 1)], "tras cargar")
+
+
+def wait_until(condition, what, timeout=10):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            raise TimeoutError(what)
+        time.sleep(0.05)
+
+
+def import_file(b, path, accept=True):
+    """Elige el archivo y espera a que la aplicación termine con él: deja un mensaje o se cancela."""
+    b.answer_dialogs(accept)
+    asked = len(b.dialogs)
+    b.eval("document.querySelector('#backup-status').replaceChildren(); 0")
+    b.set_file("#import-file", path)
+    wait_until(lambda: len(b.dialogs) > asked or text(b, "#backup-status"), f"sin respuesta al importar {path}")
+    equal(b.eval("document.querySelector('#import-file').value"), "", "campo de archivo vacío")
+
+
+def check_export_import(b):
+    b.block_api(True)
+    b.viewport(1280, 800)
+    first, second, third = (seeded_day(qty) for qty in (1, 2, 3))
+    two = mark(first) | mark(second)
+    seed(b, {"marks": two})
+    folder = SHOTS / "descargas"
+    folder.mkdir()
+    b.downloads_to(folder)
+    b.eval("window.today = () => '2027-03-04'; 0")
+    equal([text(b, "#export"), text(b, "#import")], ["Exportar marcas", "Importar marcas"], "botones")
+    equal(b.eval("document.querySelector('#import-file').accept"), ".json,application/json", "tipos admitidos")
+    b.click("#export")
+    saved = folder / "almanax-marcas-2027-03-04.json"
+    wait_until(saved.exists, "no se descargó el archivo")
+    data = json.loads(saved.read_text(encoding="utf-8"))
+    equal([data["version"], len(data["marks"])], [1, 2], "versión y número de marcas")
+
+    # El botón abre el selector de archivos; se intercepta porque sin ventana no se puede manejar.
+    b.eval("""window.picked = 0; document.querySelector('#import-file')
+        .addEventListener('click', e => { picked++; e.preventDefault(); }); 0""")
+    b.click("#import")
+    equal(b.eval("picked"), 1, "abre el selector de archivos")
+
+    one = mark(third)
+    seed(b, {"marks": one})
+    question = "Ahora tienes 1 marcas. El archivo trae 2. ¿Sustituir las actuales?"
+    import_file(b, saved, accept=False)
+    equal(b.dialogs[-1], question, "texto de la confirmación")
+    equal([stored_marks(b), is_bought(b, third), is_bought(b, first)], [one, True, False], "cancelar no cambia")
+    equal(text(b, "#backup-status"), "", "sin mensaje al cancelar")
+
+    # El mismo archivo otra vez: el campo se ha vaciado.
+    import_file(b, saved)
+    equal(b.dialogs[-1], question, "segunda confirmación")
+    equal(stored_marks(b), two, "marcas sustituidas")
+    equal([is_bought(b, date) for date in (first, second, third)], [True, True, False], "calendario repintado")
+    equal(text(b, "#backup-status"), "Marcas importadas.", "mensaje de éxito")
+    equal(b.eval("document.querySelector('#notice').hidden"), True, "sin aviso si todo concuerda")
+    b.screenshot(SHOTS / "importado.png")
+
+    broken = folder / "roto.json"
+    broken.write_text("x", encoding="utf-8")
+    asked = len(b.dialogs)
+    import_file(b, broken)
+    equal(text(b, "#backup-status"),
+          "El archivo no es una copia de marcas válida. No se ha cambiado nada.", "mensaje de error")
+    equal([len(b.dialogs), stored_marks(b), is_bought(b, first)], [asked, two, True], "nada cambia")
+    b.screenshot(SHOTS / "importar-error.png")
+
+    # Objetos que no tocan: uno del año a la vista y otro de un año guardado que no se ha abierto.
+    seed(b, {"marks": {}})
+    choose_year(b, 2026)
+    wrong = ["2026-03-01", "2027-05-05"]
+    other = folder / "otro.json"
+    other.write_text(json.dumps({"version": 1, "marks": [
+        {"date": date, "ankama_id": day["id"], "quantity": day["qty"]} for date, day in two.items()
+    ] + [{"date": date, "ankama_id": 99, "quantity": 1} for date in wrong]}), encoding="utf-8")
+    import_file(b, other)
+    equal(stored_marks(b), two, "solo se guardan las que concuerdan")
+    equal(b.eval("document.querySelector('#notice').hidden"), False, "aviso de marcas quitadas")
+    equal(text(b, "#notice p"), "Se ha quitado la marca de estas fechas porque cambió el objeto o la "
+          "cantidad: 1 de marzo de 2026, 5 de mayo de 2027", "fechas del aviso")
+    b.screenshot(SHOTS / "importar-quitadas.png")
+
+    # El mensaje largo no mueve los botones ni desborda, en ancho ni en móvil.
+    for width in (1280, 900, 360):
+        b.viewport(width, 800)
+        place = """['export', 'import', 'tab-cal'].map(id => {
+            const r = document.getElementById(id).getBoundingClientRect(); return [r.x, r.y]; })"""
+        b.eval("document.querySelector('#backup-status').replaceChildren(); 0")
+        before = b.eval(place)
+        import_file(b, broken)
+        equal(b.eval(place), before, f"botones quietos a {width}")
+        equal(b.eval("document.documentElement.scrollWidth <= innerWidth"), True, f"sin desbordar a {width}")
+    b.viewport(1280, 800)
+
+    # La lista se repinta, y los botones funcionan con el teclado.
+    open_list(b)
+    b.eval("""window.picked = 0; document.querySelector('#import-file')
+        .addEventListener('click', e => { picked++; e.preventDefault(); }); 0""")
+    b.eval("document.querySelector('#export').focus()")
+    b.key("Tab")
+    b.key("Enter")
+    equal(b.eval("picked"), 1, "Tab e Intro abren el selector")
+    bought = folder / "semana.json"
+    bought.write_text(json.dumps({"version": 1, "marks": [
+        {"date": date, "ankama_id": sown()[date]["id"], "quantity": sown()[date]["qty"]}
+        for date in dates_between(LIST_TODAY, "2027-01-01")]}), encoding="utf-8")
+    import_file(b, bought)
+    equal(rows(b), {}, "lista repintada")
 
 
 LAYOUT = """(() => ({
