@@ -90,8 +90,8 @@ def check_calendar(b):
     seed(b)
     today = datetime.date.today()
     start = min(max(today, datetime.date(2026, 1, 1)), datetime.date(2027, 12, 31))
-    title = f"{MONTHS[start.month - 1]} de {start.year}"
-    equal(text(b, "#month-title").lower(), title, "mes inicial")
+    title = f"{MONTHS[start.month - 1].capitalize()} {start.year}"
+    equal(text(b, "#month-title"), title, "mes inicial")
     if start == today:
         equal(b.eval("[...document.querySelectorAll('.day')].filter(d => /Hoy/.test(d.textContent))"
                      ".map(d => d.dataset.date)"), [today.isoformat()], "celda de hoy")
@@ -100,7 +100,7 @@ def check_calendar(b):
     equal(b.eval("document.querySelector('#year').value"), "2026", "año elegido")
     while not b.eval("document.querySelector('#prev').disabled"):
         b.click("#prev")
-    equal(text(b, "#month-title").lower(), "enero de 2026", "primer mes")
+    equal(text(b, "#month-title"), "Enero 2026", "primer mes")
     equal(disabled(b), [True, False], "botones en enero de 2026")
 
     for month in range(1, 13):
@@ -116,16 +116,16 @@ def check_calendar(b):
             b.click("#next")
 
     b.click("#next")
-    equal(text(b, "#month-title").lower(), "enero de 2027", "siguiente a diciembre")
+    equal(text(b, "#month-title"), "Enero 2027", "siguiente a diciembre")
     equal(b.eval("document.querySelector('#year').value"), "2027", "año tras avanzar")
     b.click("#prev")
-    equal(text(b, "#month-title").lower(), "diciembre de 2026", "anterior a enero")
+    equal(text(b, "#month-title"), "Diciembre 2026", "anterior a enero")
     choose_year(b, 2027)
-    equal(text(b, "#month-title").lower(), "diciembre de 2027", "cambio de año")
+    equal(text(b, "#month-title"), "Diciembre 2027", "cambio de año")
     equal(disabled(b), [False, True], "botones en diciembre de 2027")
 
     b.click("#today")
-    equal(text(b, "#month-title").lower(), title, "vuelta a hoy")
+    equal(text(b, "#month-title"), title, "vuelta a hoy")
 
     # La página sigue abierta y cambia el día.
     other = f"{start:%Y-%m}-{1 if start.day != 1 else 2:02}"
@@ -156,15 +156,15 @@ def check_month_menu(b):
     equal(b.eval("document.querySelector('h2#month-title') && !document.querySelector('#month-title select')"),
           True, "el título sigue siendo un encabezado con solo su texto")
     choose_month(b, 12)
-    equal(text(b, "#month-title").lower(), "diciembre de 2027", "salto a diciembre")
+    equal(text(b, "#month-title"), "Diciembre 2027", "salto a diciembre")
     equal(disabled(b), [False, True], "botones tras saltar a diciembre")
     choose_month(b, 3)
-    equal(text(b, "#month-title").lower(), "marzo de 2027", "salto a marzo")
+    equal(text(b, "#month-title"), "Marzo 2027", "salto a marzo")
     equal(b.eval("document.querySelector('.day:not(.is-adjacent)').dataset.date"), "2027-03-01", "días de marzo")
     b.click("#next")
     equal(b.eval("document.querySelector('#month').value"), "3", "la lista sigue a «Siguiente»")
     choose_year(b, 2026)
-    equal(text(b, "#month-title").lower(), "abril de 2026", "el año conserva el mes")
+    equal(text(b, "#month-title"), "Abril 2026", "el año conserva el mes")
     b.click("#today")
     equal(b.eval("document.querySelector('#month').value === String(state.month)"), True, "la lista sigue a «Hoy»")
 
@@ -185,18 +185,23 @@ def check_month_menu(b):
                 state = b.eval("""(() => {
                     const box = document.querySelector('.month').getBoundingClientRect();
                     const range = document.createRange();
-                    range.selectNodeContents(document.querySelector('#month-title'));
+                    range.selectNodeContents(document.querySelector('#month-name'));
                     const words = range.getBoundingClientRect();
+                    const year = document.querySelector('#month-year').getBoundingClientRect();
                     const at = x => document.elementFromPoint(x, (box.top + box.bottom) / 2)?.id;
                     return {width: box.width, tall: box.height >= 44, hits: [at(words.left + 2), at(box.right - 4)],
+                        year: [year.left >= box.right, year.top < box.bottom && year.bottom > box.top,
+                            at((year.left + year.right) / 2) !== 'month'],
                         fits: words.left >= box.left && words.right <= box.right - 24 && words.height < 40,
                         cursor: getComputedStyle(document.querySelector('#month')).cursor}; })()""")
                 widths.add(state.pop("width"))
-                equal(state, {"tall": True, "hits": ["month", "month"], "fits": True, "cursor": "pointer"},
+                equal(state, {"tall": True, "hits": ["month", "month"], "year": [True, True, True], "fits": True, "cursor": "pointer"},
                       f"título del mes {month} a {where}")
             equal(len(widths), 1, f"ancho constante a {where}")
             equal(b.eval("document.documentElement.scrollWidth <= innerWidth"), True, f"sin desbordar a {where}")
             b.screenshot(SHOTS / f"mes-{width}-{scheme}.png")
+    b.click("#month-year")
+    equal(b.eval("document.querySelector('#month').matches(':open')"), False, "el año no abre la lista")
     b.click("#month")
     b.wait("document.querySelector('#month').matches(':open')")
 

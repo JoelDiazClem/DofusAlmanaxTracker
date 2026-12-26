@@ -83,13 +83,14 @@ h1 { font-size: 1.25rem; }
 footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size: .875rem; }
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0; }
-/* El título es el botón de su propia lista: un select transparente encima deja el encabezado intacto. */
+/* El mes del título es el botón de su lista: un select transparente encima deja el encabezado intacto. */
+.title { position: relative; --month-width: 12.5rem; } /* Ancho fijo: los botones no saltan al cambiar de mes. */
+#month-title { display: flex; align-items: center; gap: 10px; font-size: 1.5rem; }
 .month {
-  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  width: 18rem; /* Ancho fijo: los botones no saltan al cambiar de mes. */
+  width: var(--month-width);
   min-height: 44px;
   padding: 0 14px;
   border: 1px solid var(--line);
@@ -97,12 +98,9 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
   background: var(--surface);
 }
 .month::after { content: ""; width: 9px; height: 9px; margin-top: -5px; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.month:hover { border-color: var(--text); }
-.month:hover #month-title { text-decoration: underline; }
-.month:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-#month { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; text-transform: capitalize; }
-#month-title { font-size: 1.5rem; }
-#month-title::first-letter { text-transform: uppercase; }
+.title:has(#month:hover) .month { border-color: var(--text); text-decoration: underline; }
+.title:has(#month:focus-visible) .month { outline: 2px solid var(--accent); outline-offset: 2px; }
+#month { position: absolute; top: 0; left: 0; width: var(--month-width); height: 100%; opacity: 0; text-transform: capitalize; }
 .field { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .year { margin-left: auto; }
 #mark-month { min-width: 13rem; } /* Cabe el texto más largo: nada salta al cambiar entre marcar y desmarcar. */
@@ -243,7 +241,7 @@ img.is-missing { visibility: hidden; }
   .weekday { position: static; width: auto; height: auto; clip-path: none; font-size: 1.125rem; font-weight: 600; }
 }
 @media (max-width: 599px) {
-  .month { order: -1; width: 100%; }
+  .title { order: -1; width: 100%; }
   .year { margin-left: 0; }
   .backup { justify-content: flex-start; }
   #grid { grid-template-columns: minmax(0, 1fr); }
@@ -279,8 +277,8 @@ img.is-missing { visibility: hidden; }
   <section id="view-cal" aria-labelledby="month-title">
     <div class="toolbar">
       <button type="button" id="prev">Anterior</button>
-      <div class="month">
-        <h2 id="month-title" aria-live="polite"></h2>
+      <div class="title">
+        <h2 id="month-title" aria-live="polite" aria-atomic="true"><span id="month-name" class="month"></span> <span id="month-year"></span></h2>
         <select id="month" aria-label="Ir al mes"></select>
       </div>
       <button type="button" id="next">Siguiente</button>
@@ -1143,7 +1141,9 @@ function render() {
 
 function renderCalendar() {
   const entry = state.years[state.year], ready = entry.status === 'ready';
-  setText($('month-title'), monthName(ymd(new Date(state.year, state.month, 1))));
+  const month = monthOnly(ymd(new Date(state.year, state.month, 1)));
+  setText($('month-name'), month[0].toUpperCase() + month.slice(1));
+  setText($('month-year'), String(state.year));
   $('month').value = state.month;
   $('year').value = state.year;
   $('prev').disabled = state.year === YEARS[0] && state.month === 0;
@@ -1162,7 +1162,7 @@ function renderMarkMonth() {
   button.disabled = !dates.length;
   setText(button, complete ? 'Desmarcar todo el mes' : 'Marcar todo el mes');
   button.onclick = () => {
-    if (complete && !confirm(`¿Desmarcar todo ${$('month-title').textContent}? `
+    if (complete && !confirm(`¿Desmarcar todo ${monthName(ymd(new Date(state.year, state.month, 1)))}? `
       + 'También se quitarán las marcas que pusiste día a día.')) return;
     setMarks(setDates(store.loadMarks(), days, dates, !complete));
   };
