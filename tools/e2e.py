@@ -472,6 +472,36 @@ def check_chars(b):
     equal(is_bought(b, seeded_day(2)), True, "clic en una casilla justo después de teclear")
 
 
+def check_per_character(b):
+    """Con varios personajes, junto a la cantidad multiplicada va la de uno solo."""
+    b.block_api(True)
+    b.viewport(1280, 800)
+    day = seeded_day(2)
+    per = cell(day, ".per")
+    shown = "[...document.querySelectorAll('.per')].length"
+    seed(b, {"chars": "1", "marks": {}})
+    open_month(b, int(day[:4]), int(day[5:7]))
+    equal(b.eval(shown), 0, "sin cantidad original con un personaje")
+    type_chars(b, "3")
+    equal(text(b, cell(day, ".qty")), "×6", "cantidad multiplicada")
+    equal(text(b, f"{per} [aria-hidden]"), "2 c/u", "texto visible")
+    equal(text(b, f"{per} .sr-only"), "por personaje: 2", "nombre accesible")
+
+    open_list(b, {"chars": "3"})
+    week = dates_between(LIST_TODAY, "2027-01-01")
+    base = {}
+    for date in week:
+        item = sown()[date]["id"]
+        base[item] = base.get(item, 0) + item
+    equal({int(k): v for k, v in b.eval("""Object.fromEntries([...document.querySelectorAll('.row')]
+              .map(r => [r.dataset.id, r.querySelector('.per .sr-only').textContent]))""").items()},
+          {item: f"por personaje: {total}" for item, total in base.items()}, "originales de la lista")
+    type_chars(b, "1")
+    equal(b.eval("document.querySelectorAll('.row .per').length"), 0, "se retira de la lista")
+    b.click("#tab-cal")
+    equal(b.eval(shown), 0, "se retira del calendario")
+
+
 def check_two_tabs(b):
     b.block_api(True)
     b.viewport(1280, 800)

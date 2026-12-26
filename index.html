@@ -146,7 +146,9 @@ img.is-missing { visibility: hidden; }
 .is-bought .name, .is-bought .name:hover:enabled { text-decoration-line: line-through; }
 /* Tapa el icono un momento en vez de abrir hueco, para que la rejilla no salte. */
 .copied { grid-row: 1; grid-column: 1 / -1; justify-self: end; z-index: 1; padding: 4px; background: var(--surface); font-size: .8125rem; }
-.qty { grid-area: qty; font-size: 1.5rem; font-weight: 700; line-height: 1.2; } /* La cantidad es el dato que se viene a buscar. */
+.amount { grid-area: qty; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+.per { color: var(--muted); font-size: .8125rem; }
+.qty { font-size: 1.5rem; font-weight: 700; line-height: 1.2; } /* La cantidad es el dato que se viene a buscar. */
 .type { grid-area: type; padding: 1px 6px; border-radius: 2px; background: var(--type-bg); color: var(--type-text); font-size: .8125rem; }
 .type-equipment { --type-bg: var(--equip-bg); --type-text: var(--equip-text); }
 .type-consumables { --type-bg: var(--consum-bg); --type-text: var(--consum-text); }
@@ -170,7 +172,7 @@ img.is-missing { visibility: hidden; }
 }
 .row + .row { margin-top: 6px; }
 .row .name { font-size: 1rem; }
-.row .qty { text-align: right; }
+.row .amount { justify-content: flex-end; }
 .days { grid-area: days; color: var(--muted); font-size: .875rem; text-align: right; }
 /* Tapa el tipo, lo único que no hace falta mientras se compra, y no ensancha su columna. */
 .row .copied { grid-area: type; width: 0; min-width: 100%; padding: 4px 0; }
@@ -197,6 +199,7 @@ img.is-missing { visibility: hidden; }
 @media (max-width: 759px) { /* Con menos ancho, en una sola línea los nombres se parten a media palabra. */
   .row { grid-template: "buy buy days qty" auto "icon name type type" auto / 32px minmax(0, 1fr) auto auto; column-gap: 8px; }
   .row .type, .row .copied { text-align: right; }
+  .row .amount { flex-direction: column; align-items: flex-end; } /* En línea, los totales largos aprietan la casilla. */
 }
 </style>
 </head>
@@ -521,7 +524,8 @@ function buildList(days, marks, from, to, chars, done = {}) {
     const shown = pending.length ? pending : ticked;
     if (!shown.length) continue;
     const {id, name, subtype, icon} = shown[0];
-    rows.push({id, name, subtype, icon, total: shown.reduce((sum, day) => sum + day.qty * chars, 0),
+    const base = shown.reduce((sum, day) => sum + day.qty, 0); // por personaje
+    rows.push({id, name, subtype, icon, total: base * chars, base,
       dates: shown.map(day => day.date), done: !pending.length});
   }
   rows.sort((a, b) => a.dates[0].localeCompare(b.dates[0]));
@@ -834,7 +838,7 @@ function renderDay(date) {
   cell.append(
     renderIcon(day.icon),
     renderName(day.name),
-    el('span', {className: 'qty'}, `×${day.qty * state.chars}`),
+    renderAmount(day.qty * state.chars, day.qty),
     el('span', {className: typeClass(day.subtype)}, typeLabel(day.subtype)),
     el('label', {className: 'buy'}, bought, 'Comprado'));
   return cell;
@@ -888,7 +892,17 @@ function renderList() {
   $('list-body').replaceChildren(...rows);
 }
 
-function renderRow({id, name, subtype, icon, total, dates, done}, days) {
+// Con varios personajes, al lado va la cantidad de uno solo.
+function renderAmount(total, base) {
+  const amount = el('span', {className: 'amount'}, el('span', {className: 'qty'}, `×${total}`));
+  if (state.chars > 1) {
+    const short = el('span', {ariaHidden: 'true'}, `${base} c/u`);
+    amount.append(el('span', {className: 'per'}, short, el('span', {className: 'sr-only'}, `por personaje: ${base}`)));
+  }
+  return amount;
+}
+
+function renderRow({id, name, subtype, icon, total, base, dates, done}, days) {
   const bought = el('input', {type: 'checkbox', className: 'bought', checked: done});
   bought.setAttribute('aria-label', `Comprado, ${name}`);
   bought.onchange = () => {
@@ -905,7 +919,7 @@ function renderRow({id, name, subtype, icon, total, dates, done}, days) {
     renderIcon(icon),
     renderName(name),
     el('span', {className: typeClass(subtype)}, typeLabel(subtype)),
-    el('span', {className: 'qty'}, `×${total}`),
+    renderAmount(total, base),
     el('span', {className: 'days'}, countDays(dates.length)));
   row.dataset.id = id;
   row.classList.toggle('is-bought', done);
@@ -1273,6 +1287,11 @@ test('monthDates da solo los días del mes que tienen datos', () => {
   eq(monthDates(days, 2027, 0), ['2027-01-02', '2027-01-31']);
   eq(monthDates(days, 2026, 11), ['2026-12-31']);
   eq(monthDates(days, 2027, 5), []);
+});
+test('buildList suma aparte la cantidad por personaje', () => {
+  const days = {'2026-01-01': D('2026-01-01', 1, 2), '2026-01-02': D('2026-01-02', 1, 3)};
+  const [row] = buildList(days, {}, '2026-01-01', '2026-01-02', 3).rows;
+  eq([row.total, row.base], [15, 5]);
 });
 test('rangeProblem', () => {
   eq(rangeProblem('2026-01-01', '2027-12-31'), '');
