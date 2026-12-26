@@ -393,14 +393,226 @@ def check_storage_warning(b):
           "la página.", "texto sin almacenamiento")
 
 
+LIST_TODAY = "2026-12-26"  # 7 y 30 días cruzan de año
+
+
+def sown():
+    """Todos los días sembrados, de los dos años."""
+    return {date: day for days in synthetic_years().values() for date, day in days.items()}
+
+
+def dates_between(start, end):
+    first, last = map(datetime.date.fromisoformat, (start, end))
+    return [(first + datetime.timedelta(n)).isoformat() for n in range((last - first).days + 1)]
+
+
+def mark(date):
+    day = sown()[date]
+    return {date: {"id": day["id"], "qty": day["qty"]}}
+
+
+def marks_for(dates):
+    return {date: value for each in dates for date, value in mark(each).items()}
+
+
+def open_list(b, extra={}, today=LIST_TODAY):
+    seed(b, {"chars": "1", "marks": {}} | extra)
+    b.eval(f"window.today = () => '{today}'; 0")
+    b.click("#tab-list")
+
+
+def set_date(b, field, value):
+    b.eval(f"""(() => {{ const i = document.querySelector('#{field}'); i.value = '{value}';
+        i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()""")
+
+
+def date_range(b):
+    return b.eval("[document.querySelector('#from').value, document.querySelector('#to').value]")
+
+
+def rows(b):
+    """Lo que se ve en cada fila: {id: [total, días, hecha]}."""
+    return {int(key): value for key, value in b.eval("""Object.fromEntries(
+        [...document.querySelectorAll('.row')].map(r => [r.dataset.id, [
+            r.querySelector('.qty').textContent, r.querySelector('.days').textContent,
+            r.querySelector('.bought').checked]]))""").items()}
+
+
+def expected_rows(start, end, chars, bought=()):
+    dates = {}
+    for date in dates_between(start, end):
+        if date not in bought:
+            dates.setdefault(sown()[date]["id"], []).append(date)
+    # En los datos sembrados la cantidad por personaje es igual al id.
+    return {item: [f"×{item * len(each) * chars}", "1 día" if len(each) == 1 else f"{len(each)} días", False]
+            for item, each in dates.items()}
+
+
+def row(item, part=""):
+    return f".row[data-id='{item}'] {part}".strip()
+
+
+def check_list(b):
+    b.block_api(True)
+    b.viewport(1280, 800)
+    open_list(b, {"chars": "3"})
+    equal(b.eval("['cal', 'list'].map(v => [document.querySelector('#view-' + v).offsetHeight > 0,"
+                 " document.querySelector('#tab-' + v).ariaPressed])"),
+          [[False, "false"], [True, "true"]], "vista visible y pestaña pulsada")
+    week = [LIST_TODAY, "2027-01-01"]
+    equal(date_range(b), week, "rango al abrir")
+    equal(rows(b), expected_rows(*week, 3), "filas de 7 días")
+    first = b.eval("document.querySelector('.row').dataset.id")
+    equal(int(first), sown()[LIST_TODAY]["id"], "primero lo que antes hace falta")
+    equal([text(b, row(2, part)) for part in (".name", ".type", "label")],
+          ["Poción", "Consumible", "Comprado"], "contenido de una fila")
+    for preset, label, end in (("30", "30 días", "2027-01-24"), ("year", "Fin de año", "2026-12-31"),
+                               ("7", "7 días", "2027-01-01")):
+        button = f"[data-preset='{preset}']"
+        equal(text(b, button), label, "texto del atajo")
+        b.click(button)
+        equal(date_range(b), [LIST_TODAY, end], f"rango de {label}")
+        equal(rows(b), expected_rows(LIST_TODAY, end, 3), f"filas de {label}")
+        equal(b.eval("[...document.querySelectorAll('[data-preset][aria-pressed=true]')]"
+                     ".map(p => p.dataset.preset)"), [preset], "atajo activo")
+    b.screenshot(SHOTS / "lista.png")
+
+    # Dos semanas: el objeto 2 sale tres veces y el usuario ya tenía comprado uno de esos días.
+    span = ["2026-12-20", "2027-01-02"]
+    potions = [date for date in dates_between(*span) if sown()[date]["id"] == 2]
+    equal(len(potions), 3, "días sembrados con el objeto 2")
+    before = marks_for([potions[0], "2026-03-01"])
+    open_list(b, {"marks": before})
+    set_date(b, "from", span[0])
+    set_date(b, "to", span[1])
+    equal(rows(b), expected_rows(*span, 1, potions[:1]), "excluye lo ya comprado")
+    b.eval(f"document.querySelector({json.dumps(row(2, '.bought'))}).focus()")
+    b.key(" ")
+    equal(rows(b)[2], ["×4", "2 días", True], "fila hecha y a la vista")
+    equal(b.eval(f"document.activeElement === document.querySelector({json.dumps(row(2, '.bought'))})"),
+          True, "el foco sigue en la casilla de la fila")
+    equal(b.eval(f"getComputedStyle(document.querySelector({json.dumps(row(2, '.name'))}))"
+                 ".textDecorationLine.includes('line-through')"), True, "fila hecha tachada")
+    equal(stored_marks(b), before | marks_for(potions), "marcas de la fila")
+    b.screenshot(SHOTS / "lista-hecha.png")
+    b.click("#tab-cal")
+    b.click("#today")
+    december = [date for date in potions if date < "2027"]
+    equal([is_bought(b, date) for date in december], [True] * len(december), "días marcados en el calendario")
+
+    # Quitar un día en el calendario y volver a marcar la fila: deshacer sigue abarcando los dos.
+    b.click(cell(potions[1], ".bought"))
+    b.click("#tab-list")
+    equal(date_range(b), span, "las fechas puestas a mano se conservan")
+    equal(rows(b)[2], ["×2", "1 día", False], "fila pendiente en parte")
+    b.click(row(2, ".bought"))
+    equal(rows(b)[2], ["×4", "2 días", True], "fila hecha otra vez")
+    b.click(row(2, ".bought"))
+    equal(stored_marks(b), before, "desmarcar devuelve las marcas anteriores")
+    equal(rows(b)[2], ["×4", "2 días", False], "fila pendiente otra vez")
+
+    # Un día marcado a mano después de deshacer no pertenece a la fila.
+    b.click("#tab-cal")
+    b.click(cell(potions[1], ".bought"))
+    b.click("#tab-list")
+    b.click(row(2, ".bought"))
+    b.click(row(2, ".bought"))
+    equal(stored_marks(b), before | mark(potions[1]), "deshacer respeta lo marcado en el calendario")
+
+    # La otra pestaña ha marcado un día y su aviso no ha llegado.
+    other = before | mark(potions[1]) | mark("2026-04-01")
+    b.eval(f"localStorage.setItem('{PREFIX}marks', {json.dumps(json.dumps(other))})")
+    b.click(row(2, ".bought"))
+    b.click(row(2, ".bought"))
+    equal(stored_marks(b), other, "marcas de la otra pestaña conservadas")
+
+    b.click(row(2, ".bought"))
+    set_date(b, "to", "2027-01-03")
+    equal(2 in rows(b), False, "la fila hecha desaparece al cambiar el rango")
+    equal(rows(b), expected_rows(span[0], "2027-01-03", 1, potions), "resto de filas")
+
+    b.click(row(1, ".name"))
+    b.wait("document.querySelector('.copied')")
+    equal(text(b, row(1, ".copied")), "Copiado", "aviso en la fila")
+    equal(pasted(b), "Anillo", "nombre copiado desde la lista")
+
+    # Con un atajo activo, el rango sigue al día de hoy al volver a la vista o a la página.
+    b.click("[data-preset='7']")
+    b.click("#tab-cal")
+    b.eval("window.today = () => '2026-12-27'; 0")
+    b.click("#tab-list")
+    equal(date_range(b), ["2026-12-27", "2027-01-02"], "rango al volver otro día")
+    b.eval("window.today = () => '2026-12-28'; document.dispatchEvent(new Event('visibilitychange'))")
+    equal(date_range(b), ["2026-12-28", "2027-01-03"], "rango al volver a la página otro día")
+
+
+def check_list_states(b):
+    b.block_api(True)
+    b.viewport(1280, 800)
+    status = "document.querySelector('#list-status').textContent"
+    nothing = "No queda nada por comprar en estas fechas"
+    open_list(b)
+    b.eval("window.asked = 0; window.fetch = () => { asked++; return new Promise(() => {}); }; 0")
+    set_date(b, "from", "2027-01-05")
+    equal(text(b, "#list-status"), "La fecha «desde» es posterior a «hasta».", "fechas al revés")
+    equal(rows(b), {}, "sin filas con las fechas al revés")
+    for value in ("0002-01-01", "2030-01-01", ""):
+        set_date(b, "from", value)
+        equal(text(b, "#list-status"), "Elige fechas entre el 1 de enero de 2026 y el 31 de diciembre "
+              "de 2027.", f"aviso con {value!r}")
+        equal(rows(b), {}, f"sin filas con {value!r}")
+    equal(b.eval("asked"), 0, "peticiones con fechas no válidas")
+
+    week = dates_between(LIST_TODAY, "2027-01-01")
+    open_list(b, {"marks": marks_for(week)})
+    equal([text(b, "#list-status"), rows(b)], [nothing, {}], "todo comprado")
+    b.screenshot(SHOTS / "lista-vacia.png")
+
+    years = synthetic_years()
+    del years[2026]["2026-12-28"]
+    open_list(b, {"year:2026": years[2026]})
+    equal(text(b, "#list-status"), "Faltan datos de 1 día de este rango: la lista no está completa.",
+          "falta un día")
+    equal(len(rows(b)) > 0, True, "filas aunque falte un día")
+    years[2027] = {date: day for date, day in years[2027].items() if date > "2027-02-01"}
+    missing = {"year:2026": years[2026], "year:2027": years[2027]}
+    open_list(b, missing)
+    equal(text(b, "#list-status"), "Faltan datos de 2 días de este rango: la lista no está completa.",
+          "faltan dos días")
+    open_list(b, missing | {"marks": marks_for(week)})
+    equal(nothing in b.eval(status), False, "sin decir que no queda nada si faltan datos")
+
+    # 2027 sin datos: 2026 está guardado, pero no se enseña una lista a medias.
+    open_list(b, {"year:2027": "null"})
+    b.wait(f"{status}.includes('No se han podido cargar')")
+    equal(text(b, "#list-status p"), "No se han podido cargar los datos de 2027. Comprueba tu conexión.",
+          "texto de error")
+    equal(text(b, "#list-status button"), "Reintentar", "botón de error")
+    equal(rows(b), {}, "sin lista parcial")
+    equal(nothing in b.eval(status), False, "sin decir que no queda nada con un error")
+    b.screenshot(SHOTS / "lista-error.png")
+    b.eval(f"""window.fetch = () => new Promise(done => {{
+        window.answer = () => done(new Response({json.dumps(json.dumps([{
+            "date": date, "tribute": {"quantity": day["qty"], "item": {
+                "ankama_id": day["id"], "name": day["name"], "subtype": day["subtype"]}}}
+            for date, day in synthetic_years()[2027].items()]))})); }}); 0""")
+    b.click("#list-status button")
+    equal([text(b, "#list-status"), rows(b)], ["Cargando la lista…", {}], "cargando")
+    equal(b.eval("document.activeElement.id"), "list-status", "foco tras reintentar")
+    b.eval("answer()")
+    b.wait("document.querySelector('.row')")
+    equal([text(b, "#list-status"), rows(b)], ["", expected_rows(LIST_TODAY, "2027-01-01", 1)], "tras cargar")
+
+
 LAYOUT = """(() => ({
     columns: getComputedStyle(document.querySelector('#grid')).gridTemplateColumns.split(' ').length,
     overflow: document.documentElement.scrollWidth - innerWidth,
-    spilled: [...document.querySelectorAll('.day *')].filter(e => {
-        const box = e.getBoundingClientRect(), day = e.closest('.day').getBoundingClientRect();
+    spilled: [...document.querySelectorAll('.day *, .row *')].filter(e => {
+        if (!e.offsetParent) return false;
+        const box = e.getBoundingClientRect(), day = e.closest('.day, .row').getBoundingClientRect();
         return box.left < day.left || box.right > day.right || e.scrollWidth > e.clientWidth + 1 && e.offsetWidth > 1 && e.clientWidth;
     }).map(e => e.className || e.tagName),
-    short: [...document.querySelectorAll('button, label, select')]
+    short: [...document.querySelectorAll('button, label, select, input[type=date]')]
         .filter(e => e.offsetParent && e.getBoundingClientRect().height < 44)
         .map(e => e.id || e.className || e.textContent),
 }))()"""
@@ -439,6 +651,19 @@ def check_layout(b):
             equal(layout["spilled"], [], f"contenido fuera de su celda a {where}")
             equal(layout["short"], [], f"controles de menos de 44 px a {where}")
             b.screenshot(SHOTS / f"calendario-{width}-{scheme}.png")
+            b.click("#tab-list")
+            b.click("[data-preset='year']")
+            set_date(b, "from", "2026-01-01")  # los totales más largos posibles
+            layout = b.eval(LAYOUT)
+            if layout["overflow"] > 0:
+                raise AssertionError(f"la lista desborda {layout['overflow']} px a {where}")
+            equal(layout["spilled"], [], f"contenido fuera de su fila a {where}")
+            equal(layout["short"], [], f"controles de la lista de menos de 44 px a {where}")
+            lines = b.eval("""new Set([...document.querySelector('.row').children]
+                .map(e => e.getBoundingClientRect()).map(r => Math.round((r.top + r.bottom) / 2))).size""")
+            equal(lines, 2 if width == 360 else 1, f"líneas por fila a {where}")
+            b.screenshot(SHOTS / f"lista-{width}-{scheme}.png")
+            b.click("#tab-cal")
         low = {pair: ratio for pair, ratio in b.eval(CONTRAST).items() if not ratio >= 4.5}
         equal(low, {}, f"contraste en {scheme}")
         backgrounds.append(b.eval("getComputedStyle(document.body).backgroundColor"))

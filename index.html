@@ -43,7 +43,7 @@ body {
 button, select, label:has(input, select), input[type="checkbox"] { cursor: pointer; }
 button:disabled, input:disabled, label:has(:disabled) { cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button, select, input[type="number"] {
+button, select, input[type="number"], input[type="date"] {
   min-height: 44px; /* Tamaño cómodo para el dedo. */
   padding: 0 14px;
   border: 1px solid var(--line);
@@ -53,8 +53,10 @@ button, select, input[type="number"] {
   font: inherit;
 }
 /* El único movimiento es la respuesta al puntero. */
-button:hover:enabled, select:hover, input[type="number"]:hover { border-color: var(--text); text-decoration: underline; }
+button:hover:enabled, select:hover, input[type="number"]:hover, input[type="date"]:hover { border-color: var(--text); text-decoration: underline; }
 button:active:enabled { background: var(--bg); }
+/* Lo elegido va en negativo: se distingue por claridad, no por tono, y el acento queda para hoy. */
+[aria-pressed="true"], [aria-pressed="true"]:active:enabled { border-color: var(--text); background: var(--text); color: var(--bg); }
 button:disabled { border-style: dashed; color: var(--muted); }
 
 header, main, footer { max-width: 1400px; margin: 0 auto; padding: 0 16px; }
@@ -74,7 +76,8 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
 #update-status p { margin: 0; }
 
 #status:not(:empty) { padding: 32px 0; }
-#status p { margin: 0 0 12px; }
+#status p, #list-status p { margin: 0 0 12px; }
+#list-status:not(:empty) { padding: 12px 0; }
 .error, #storage-warning { color: var(--warn); }
 /* Avisos con el mismo borde y radio que las celdas: son parte de la hoja. */
 #storage-warning, #notice { margin: 16px 0; padding: 12px; border: 1px solid; border-radius: 4px; background: var(--surface); }
@@ -99,8 +102,8 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
 .day.is-today { border: 2px solid var(--accent); padding: 7px 7px 0; } /* Hoy es el foco de la pantalla; la palabra evita depender del color. */
 .head { grid-area: head; }
 .head strong { color: var(--accent); }
-.day img { grid-area: icon; width: 32px; height: 32px; }
-.day img.is-missing { visibility: hidden; }
+.day img, .row img { grid-area: icon; width: 32px; height: 32px; }
+img.is-missing { visibility: hidden; }
 .name {
   grid-area: name;
   padding: 0;
@@ -125,6 +128,24 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
 .bought { width: 20px; height: 20px; margin: 0; accent-color: var(--text); } /* El acento se reserva para hoy y el foco. */
 .no-data { grid-area: name; margin: 0; padding-bottom: 8px; color: var(--muted); font-size: .875rem; }
 
+#list-body { max-width: 56rem; margin: 0; padding: 0; list-style: none; } /* Más ancha, el total quedaría lejos del nombre. */
+.row {
+  display: grid;
+  grid-template: "buy icon name type qty days" auto / auto 32px minmax(0, 1fr) 5.5rem 7rem 4.5rem; /* Anchos fijos: las cifras se comparan en columna. */
+  column-gap: 12px;
+  align-items: center;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+}
+.row + .row { margin-top: 6px; }
+.row .name { font-size: 1rem; }
+.row .qty { text-align: right; }
+.days { grid-area: days; color: var(--muted); font-size: .875rem; text-align: right; }
+/* Tapa el tipo, lo único que no hace falta mientras se compra, y no ensancha su columna. */
+.row .copied { grid-area: type; width: 0; min-width: 100%; padding: 4px 0; }
+
 @media (max-width: 899px) {
   /* Siete columnas no caben con nombres legibles: el mes pasa a ser una lista de días. */
   #weekdays, .blank { display: none; }
@@ -141,6 +162,10 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
   #month-title { order: -1; width: 100%; text-align: left; }
   .year { margin-left: 0; }
 }
+@media (max-width: 759px) { /* Con menos ancho, en una sola línea los nombres se parten a media palabra. */
+  .row { grid-template: "buy buy days qty" auto "icon name type type" auto / 32px minmax(0, 1fr) auto auto; column-gap: 8px; }
+  .row .type, .row .copied { text-align: right; }
+}
 </style>
 </head>
 <body>
@@ -152,6 +177,10 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
     <button type="button" id="update">Actualizar datos</button>
     <div id="update-status" role="status"></div>
   </div>
+  <nav class="toolbar" aria-label="Vistas">
+    <button type="button" id="tab-cal" aria-pressed="true">Calendario</button>
+    <button type="button" id="tab-list" aria-pressed="false">Lista de compra</button>
+  </nav>
 </header>
 <main>
   <p id="storage-warning" role="alert" hidden></p>
@@ -168,7 +197,18 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
     <div id="weekdays" aria-hidden="true"></div>
     <ol id="grid"></ol>
   </section>
-  <section id="view-list" hidden></section>
+  <section id="view-list" aria-labelledby="list-title" hidden>
+    <h2 id="list-title" class="sr-only">Lista de compra</h2>
+    <div class="toolbar">
+      <label class="field">Desde <input type="date" id="from" min="2026-01-01" max="2027-12-31"></label>
+      <label class="field">Hasta <input type="date" id="to" min="2026-01-01" max="2027-12-31"></label>
+      <button type="button" data-preset="7">7 días</button>
+      <button type="button" data-preset="30">30 días</button>
+      <button type="button" data-preset="year">Fin de año</button>
+    </div>
+    <div id="list-status" role="status" tabindex="-1"></div>
+    <ul id="list-body"></ul>
+  </section>
 </main>
 <footer>Datos de dofusdu.de. Tus marcas se guardan solo en este navegador.</footer>
 <div id="live" class="sr-only" aria-live="polite"></div>
@@ -406,10 +446,16 @@ function setDates(marks, days, dates, bought) {
   return dates.reduce((next, date) => setMark(next, days[date], bought), marks);
 }
 
+// Una fecha que se desmarca deja de ser de la fila: si luego se marca en el calendario, deshacer no la toca.
+function keepMarked(done, marks) {
+  return Object.fromEntries(Object.entries(done).map(([id, dates]) => [id, dates.filter(date => marks[date])]));
+}
+
 // Interfaz
 const $ = id => document.getElementById(id);
 const store = createStore(() => localStorage);
-const state = {view: 'cal', year: 0, month: 0, chars: 1, marks: {}, years: {}, done: {}, from: '', to: ''};
+// `done`: por objeto, las fechas que se marcaron desde su fila. `preset`: atajo activo, vacío con fechas a mano.
+const state = {view: 'cal', year: 0, month: 0, chars: 1, marks: {}, years: {}, done: {}, from: '', to: '', preset: '7'};
 const yearLoads = {}; // peticiones en curso, para no repetirlas
 const removedDates = new Set(); // marcas quitadas que el usuario aún no ha dado por vistas
 
@@ -547,6 +593,33 @@ function moveMonth(step) {
   goTo(d.getFullYear(), d.getMonth());
 }
 
+function showView(view) {
+  state.view = view;
+  if (view === 'list') openList(); else render();
+}
+
+// Con un atajo activo el rango se cuenta desde hoy, que puede haber cambiado desde la última vez.
+function openList() {
+  if (state.preset) setRange(presetRange(state.preset, today()));
+  else loadList();
+}
+
+function setRange({from, to}) {
+  if (from !== state.from || to !== state.to) Object.assign(state, {from, to, done: {}});
+  // Solo si difiere: escribir en un campo de fecha interrumpe a quien lo está tecleando.
+  for (const field of ['from', 'to']) if ($(field).value !== state[field]) $(field).value = state[field];
+  loadList();
+}
+
+function loadList() {
+  if (!rangeProblem(state.from, state.to)) listYears().forEach(ensureYear);
+  render();
+}
+
+function listYears() {
+  return YEARS.filter(year => year >= Number(state.from.slice(0, 4)) && year <= Number(state.to.slice(0, 4)));
+}
+
 function renderIcon(src) {
   const img = el('img', {width: 32, height: 32, alt: ''});
   const hide = () => img.classList.add('is-missing');
@@ -577,23 +650,87 @@ function renderDay(date, day) {
   cell.classList.toggle('is-bought', bought.checked);
   cell.append(
     renderIcon(day.icon),
-    el('button', {type: 'button', className: 'name', title: 'Copiar nombre', onclick: onNameClick}, day.name),
+    renderName(day.name),
     el('span', {className: 'qty'}, `×${day.qty * state.chars}`),
     el('span', {className: 'type'}, typeLabel(day.subtype)),
     el('label', {className: 'buy'}, bought, 'Comprado'));
   return cell;
 }
 
-function renderStatus({status}) {
-  if (status === 'loading') return [el('p', {}, `Cargando el calendario de ${state.year}…`)];
-  if (status !== 'error') return [];
+// Vacío si todos los años están listos.
+function renderLoad(years, loadingText, box, load) {
+  const withStatus = status => years.filter(year => state.years[year].status === status);
+  if (withStatus('loading').length) return [el('p', {}, loadingText)];
+  const failed = withStatus('error');
+  if (!failed.length) return [];
   const retry = el('button', {type: 'button'}, 'Reintentar');
   retry.onclick = () => {
-    goTo(state.year, state.month);
-    $('status').focus(); // el botón desaparece y el foco se perdería
+    load();
+    box.focus(); // el botón desaparece y el foco se perdería
   };
   return [el('p', {className: 'error'},
-    `No se han podido cargar los datos de ${state.year}. Comprueba tu conexión.`), retry];
+    `No se han podido cargar los datos de ${failed.join(' y ')}. Comprueba tu conexión.`), retry];
+}
+
+const RANGE_PROBLEMS = {
+  order: 'La fecha «desde» es posterior a «hasta».',
+  invalid: 'Elige fechas entre el 1 de enero de 2026 y el 31 de diciembre de 2027.',
+};
+
+const countDays = n => n === 1 ? '1 día' : `${n} días`;
+
+function renderList() {
+  const problem = rangeProblem(state.from, state.to), years = problem ? [] : listYears();
+  const status = problem ? [el('p', {}, RANGE_PROBLEMS[problem])]
+    : renderLoad(years, 'Cargando la lista…', $('list-status'), loadList);
+  let rows = [];
+  // Con un año sin cargar no se enseña nada: una lista a medias parecería completa.
+  if (!status.length) {
+    const days = Object.assign({}, ...years.map(year => state.years[year].days));
+    const list = buildList(days, state.marks, state.from, state.to, state.chars, state.done);
+    rows = list.rows.map(row => renderRow(row, days));
+    if (list.missing) {
+      status.push(el('p', {}, `Faltan datos de ${countDays(list.missing)} de este rango: la lista no está completa.`));
+    } else if (!rows.length) {
+      status.push(el('p', {}, 'No queda nada por comprar en estas fechas'));
+    }
+  }
+  // Solo si cambia, para que un lector de pantalla no lo repita al marcar cada fila.
+  if ($('list-status').textContent !== status.map(node => node.textContent).join('')) {
+    $('list-status').replaceChildren(...status);
+  }
+  for (const button of document.querySelectorAll('[data-preset]')) {
+    button.ariaPressed = String(button.dataset.preset === state.preset);
+  }
+  $('list-body').replaceChildren(...rows);
+}
+
+function renderRow({id, name, subtype, icon, total, dates, done}, days) {
+  const bought = el('input', {type: 'checkbox', className: 'bought', checked: done});
+  bought.setAttribute('aria-label', `Comprado, ${name}`);
+  bought.onchange = () => {
+    const marks = store.loadMarks();
+    if (bought.checked) {
+      // Se suman a las que la fila ya marcó, y sin las que haya marcado otra pestaña entretanto.
+      const added = dates.filter(date => !marks[date]);
+      state.done = {...state.done, [id]: [...(state.done[id] ?? []), ...added]};
+    }
+    setMarks(setDates(marks, days, dates, bought.checked));
+  };
+  const row = el('li', {className: 'row'},
+    el('label', {className: 'buy'}, bought, 'Comprado'),
+    renderIcon(icon),
+    renderName(name),
+    el('span', {className: 'type'}, typeLabel(subtype)),
+    el('span', {className: 'qty'}, `×${total}`),
+    el('span', {className: 'days'}, countDays(dates.length)));
+  row.dataset.id = id;
+  row.classList.toggle('is-bought', done);
+  return row;
+}
+
+function renderName(name) {
+  return el('button', {type: 'button', className: 'name', title: 'Copiar nombre', onclick: onNameClick}, name);
 }
 
 const STORAGE_WARNINGS = {
@@ -614,11 +751,13 @@ function renderNotice() {
     `Se ha quitado la marca de estas fechas porque cambió el objeto o la cantidad: ${dates}`), close);
 }
 
-// Repintar sustituye las celdas: devuelve el foco al mismo control del mismo día.
-function keepingDayFocus(paint) {
-  const {activeElement} = document, date = activeElement?.closest('.day')?.dataset.date;
+// Repintar sustituye las celdas y las filas: devuelve el foco al mismo control del mismo día u objeto.
+function keepingFocus(paint) {
+  const {activeElement} = document, {date, id} = activeElement?.closest('.day, .row')?.dataset ?? {};
   paint();
-  if (date) document.querySelector(`.day[data-date="${date}"] .${activeElement.className}`)?.focus({preventScroll: true});
+  if (!date && !id) return;
+  const place = date ? `.day[data-date="${date}"]` : `.row[data-id="${id}"]`;
+  document.querySelector(`${place} .${activeElement.className}`)?.focus({preventScroll: true});
 }
 
 // Solo escribe si cambia, para que un lector de pantalla no lo repita en cada repintado.
@@ -627,17 +766,27 @@ function setText(node, text) {
 }
 
 function render() {
-  const entry = state.years[state.year], ready = entry.status === 'ready';
+  state.done = keepMarked(state.done, state.marks);
   $('storage-warning').hidden = !store.problem;
   setText($('storage-warning'), STORAGE_WARNINGS[store.problem] ?? '');
+  for (const view of ['cal', 'list']) {
+    $(`view-${view}`).hidden = view !== state.view;
+    $(`tab-${view}`).ariaPressed = String(view === state.view);
+  }
+  keepingFocus(state.view === 'list' ? renderList : renderCalendar);
+}
+
+function renderCalendar() {
+  const entry = state.years[state.year], ready = entry.status === 'ready';
   setText($('month-title'), monthName(ymd(new Date(state.year, state.month, 1))));
   $('year').value = state.year;
   $('prev').disabled = state.year === YEARS[0] && state.month === 0;
   $('next').disabled = state.year === YEARS[YEARS.length - 1] && state.month === 11;
-  $('status').replaceChildren(...renderStatus(entry));
+  $('status').replaceChildren(...renderLoad([state.year], `Cargando el calendario de ${state.year}…`,
+    $('status'), () => goTo(state.year, state.month)));
   $('weekdays').hidden = !ready;
-  keepingDayFocus(() => $('grid').replaceChildren(...(ready ? monthGrid(state.year, state.month) : []).map(date =>
-    date ? renderDay(date, entry.days[date]) : el('li', {className: 'blank', ariaHidden: 'true'}))));
+  $('grid').replaceChildren(...(ready ? monthGrid(state.year, state.month) : []).map(date =>
+    date ? renderDay(date, entry.days[date]) : el('li', {className: 'blank', ariaHidden: 'true'})));
 }
 
 function loadSaved() {
@@ -662,7 +811,21 @@ function start() {
     render();
   });
   // La página puede haber quedado abierta desde ayer: "Hoy" se vuelve a calcular.
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) showView(state.view); });
+  $('tab-cal').onclick = () => showView('cal');
+  $('tab-list').onclick = () => showView('list');
+  for (const field of ['from', 'to']) {
+    $(field).oninput = () => {
+      state.preset = '';
+      setRange({from: $('from').value, to: $('to').value});
+    };
+  }
+  for (const button of document.querySelectorAll('[data-preset]')) {
+    button.onclick = () => {
+      state.preset = button.dataset.preset;
+      openList();
+    };
+  }
   $('year').append(...YEARS.map(year => el('option', {value: year}, String(year))));
   $('weekdays').append(...monthGrid(2027, 1).slice(0, 7).map(date => el('span', {}, weekdayShort(date))));
   $('prev').onclick = () => moveMonth(-1);
@@ -834,6 +997,10 @@ test('marcar fila y deshacer solo lo que marcó', () => {
 test('una fecha desmarcada en el calendario vuelve como pendiente', () => {
   const r = buildList(week(), {'2026-01-01': {id: 1, qty: 2}}, '2026-01-01', '2026-01-03', 1, {1: ['2026-01-01', '2026-01-03']});
   const row = r.rows.find(x => x.id === 1); eq([row.done, row.dates], [false, ['2026-01-03']]);
+});
+test('keepMarked olvida las fechas que ya no están marcadas', () => {
+  eq(keepMarked({1: ['2026-01-01', '2026-01-03'], 2: ['2026-01-02']}, {'2026-01-03': {id: 1, qty: 3}}),
+    {1: ['2026-01-03'], 2: []});
 });
 test('rangeProblem', () => {
   eq(rangeProblem('2026-01-01', '2027-12-31'), '');
