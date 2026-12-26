@@ -205,6 +205,40 @@ function importMarks(text) {
 }
 
 // Lista
+function rangeProblem(from, to) {
+  const min = `${YEARS[0]}-01-01`, max = `${YEARS[YEARS.length - 1]}-12-31`;
+  if (![from, to].every(d => parseYmd(d) && d >= min && d <= max)) return 'invalid';
+  return from <= to ? '' : 'order';
+}
+
+// Días sin marcar de cada objeto. Una fila que se marcó en esta sesión (`done`) sigue a la vista.
+function buildList(days, marks, from, to, chars, done = {}) {
+  if (rangeProblem(from, to)) return {rows: [], missing: 0};
+  const byId = new Map();
+  let missing = 0;
+  for (const date of datesBetween(from, to)) {
+    const day = days[date];
+    if (!day) { missing++; continue; }
+    if (!byId.has(day.id)) byId.set(day.id, {pending: [], ticked: []});
+    const group = byId.get(day.id);
+    if (!marks[date]) group.pending.push(day);
+    else if (done[day.id]?.includes(date)) group.ticked.push(day);
+  }
+  const rows = [];
+  for (const {pending, ticked} of byId.values()) {
+    const shown = pending.length ? pending : ticked;
+    if (!shown.length) continue;
+    const {id, name, subtype, icon} = shown[0];
+    rows.push({id, name, subtype, icon, total: shown.reduce((sum, day) => sum + day.qty * chars, 0),
+      dates: shown.map(day => day.date), done: !pending.length});
+  }
+  rows.sort((a, b) => a.dates[0].localeCompare(b.dates[0]));
+  return {rows, missing};
+}
+
+function setDates(marks, days, dates, bought) {
+  return dates.reduce((next, date) => setMark(next, days[date], bought), marks);
+}
 
 // Interfaz
 
@@ -340,6 +374,37 @@ test('importar rechaza todo el archivo', () => {
   ['x', 'null', '{}', JSON.stringify({version: 2, marks: []}),
    JSON.stringify({version: 1, marks: [good, {...good, date: '2026-02-30'}]}),
    JSON.stringify({version: 1, marks: [{...good, quantity: '3'}]})].forEach(t => throws(() => importMarks(t)));
+});
+
+const week = () => ({'2026-01-01': D('2026-01-01', 1, 2), '2026-01-02': D('2026-01-02', 2, 5), '2026-01-03': D('2026-01-03', 1, 3)});
+
+test('suma por objeto y multiplica', () => {
+  const r = buildList(week(), {}, '2026-01-01', '2026-01-04', 3);
+  eq(r.rows.map(x => [x.id, x.total, x.dates.length, x.done]), [[1, 15, 2, false], [2, 15, 1, false]]);
+  eq(r.missing, 1);
+});
+test('excluye los días comprados', () => {
+  const r = buildList(week(), {'2026-01-01': {id: 1, qty: 2}}, '2026-01-01', '2026-01-03', 1);
+  eq(r.rows.map(x => [x.id, x.total]), [[2, 5], [1, 3]]);
+});
+test('marcar fila y deshacer solo lo que marcó', () => {
+  const days = week(), before = {'2026-01-01': {id: 1, qty: 2}};
+  const dates = buildList(days, before, '2026-01-01', '2026-01-03', 1).rows.find(x => x.id === 1).dates;
+  eq(dates, ['2026-01-03']);
+  const marked = setDates(before, days, dates, true);
+  const row = buildList(days, marked, '2026-01-01', '2026-01-03', 2, {1: dates}).rows.find(x => x.id === 1);
+  eq([row.done, row.total, row.dates], [true, 6, ['2026-01-03']]);
+  eq(setDates(marked, days, dates, false), before);
+});
+test('una fecha desmarcada en el calendario vuelve como pendiente', () => {
+  const r = buildList(week(), {'2026-01-01': {id: 1, qty: 2}}, '2026-01-01', '2026-01-03', 1, {1: ['2026-01-01', '2026-01-03']});
+  const row = r.rows.find(x => x.id === 1); eq([row.done, row.dates], [false, ['2026-01-03']]);
+});
+test('rangeProblem', () => {
+  eq(rangeProblem('2026-01-01', '2027-12-31'), '');
+  eq(rangeProblem('2026-01-02', '2026-01-01'), 'order');
+  ['', '0002-01-01', '2030-01-01'].forEach(f => eq(rangeProblem(f, '2026-01-01'), 'invalid'));
+  eq(buildList(week(), {}, '', '2026-01-01', 1), {rows: [], missing: 0});
 });
 
 // Arranque
