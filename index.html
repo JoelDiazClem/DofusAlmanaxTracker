@@ -60,6 +60,38 @@ function presetRange(kind, today) {
 }
 
 // Datos
+const API = 'https://api.dofusdu.de/dofus3/v1/es/almanax';
+const TYPE_LABELS = {equipment: 'Equipable', consumables: 'Consumible', resources: 'Recurso'};
+
+function typeLabel(subtype) {
+  return TYPE_LABELS[subtype] || 'Otro';
+}
+
+function normalizeDays(list) {
+  const days = {};
+  for (const entry of list) {
+    const date = entry?.date, item = entry?.tribute?.item, qty = entry?.tribute?.quantity;
+    if (!parseYmd(date) || !item?.ankama_id || !item.name || !Number.isInteger(qty) || qty <= 0) continue;
+    days[date] = {date, id: item.ankama_id, name: item.name, subtype: item.subtype,
+      icon: item.image_urls?.icon, qty};
+  }
+  return days;
+}
+
+// Sin opciones ni cabeceras: la petición no lleva ningún dato del usuario.
+async function fetchYear(year, fetchFn = fetch) {
+  const res = await fetchFn(`${API}?range[from]=${year}-01-01&range[to]=${year}-12-31`);
+  if (res.status === 404) return {}; // año todavía sin publicar
+  if (!res.ok) throw new Error(`La API respondió ${res.status}`);
+  const list = await res.json();
+  if (!Array.isArray(list)) throw new Error('La API no devolvió una lista');
+  return normalizeDays(list);
+}
+
+// Lo descargado sustituye fecha a fecha; lo que no venga en la respuesta se conserva.
+function mergeYear(old, fresh) {
+  return {...old, ...fresh};
+}
 
 // Marcas y guardado
 
@@ -128,6 +160,30 @@ test('presetRange', () => {
   eq(presetRange('7', '2026-12-26'), {from: '2026-12-26', to: '2027-01-01'});
   eq(presetRange('30', '2026-12-26'), {from: '2026-12-26', to: '2027-01-24'});
   eq(presetRange('year', '2026-12-26'), {from: '2026-12-26', to: '2026-12-31'});
+});
+
+const apiDay = (date, id, qty, subtype = 'resources') => ({date, tribute: {quantity: qty,
+  item: {ankama_id: id, name: 'Objeto ' + id, subtype, image_urls: {icon: 'i' + id + '.png'}}}});
+const reply = (status, body) => ({ok: status === 200, status, json: async () => body});
+
+test('typeLabel', () => eq(['equipment','consumables','resources','quest'].map(typeLabel),
+  ['Equipable','Consumible','Recurso','Otro']));
+test('normalizeDays convierte e ignora lo incompleto', () => {
+  eq(normalizeDays([apiDay('2026-01-01', 5, 3), {date: '2026-01-02'}]),
+    {'2026-01-01': {date: '2026-01-01', id: 5, name: 'Objeto 5', subtype: 'resources', icon: 'i5.png', qty: 3}});
+});
+test('fetchYear pide el año sin opciones ni cabeceras', async () => {
+  let args; await fetchYear(2027, async (...a) => { args = a; return reply(200, []); });
+  eq(args, ['https://api.dofusdu.de/dofus3/v1/es/almanax?range[from]=2027-01-01&range[to]=2027-12-31']);
+});
+test('fetchYear: 404 es vacío, 500 es error', async () => {
+  eq(await fetchYear(2027, async () => reply(404, {})), {});
+  let failed = false; await fetchYear(2027, async () => reply(500, {})).catch(() => failed = true); ok(failed);
+});
+test('mergeYear no pierde fechas antiguas', () => {
+  const old = normalizeDays([apiDay('2027-01-01', 1, 1), apiDay('2027-01-02', 2, 2)]);
+  const m = mergeYear(old, normalizeDays([apiDay('2027-01-01', 9, 9)]));
+  eq([m['2027-01-01'].id, m['2027-01-02'].id], [9, 2]); eq(mergeYear(old, {}), old);
 });
 
 // Arranque
