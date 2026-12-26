@@ -72,6 +72,7 @@ footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size
 #month-title::first-letter { text-transform: uppercase; }
 .field { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .year { margin-left: auto; }
+#mark-month { min-width: 13rem; } /* Cabe el texto más largo: nada salta al cambiar entre marcar y desmarcar. */
 #chars { width: 5.5rem; cursor: text; }
 #chars-hint { margin-right: 16px; color: var(--muted); font-size: .875rem; }
 .tabs, .backup, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -212,6 +213,7 @@ img.is-missing { visibility: hidden; }
       <h2 id="month-title" aria-live="polite"></h2>
       <button type="button" id="next">Siguiente</button>
       <button type="button" id="today">Hoy</button>
+      <button type="button" id="mark-month" disabled>Marcar todo el mes</button>
       <label class="field year">Año <select id="year"></select></label>
     </div>
     <div id="status" role="status" tabindex="-1"></div>
@@ -281,6 +283,11 @@ function monthGrid(year, month0) {
   const first = new Date(year, month0, 1), last = new Date(year, month0 + 1, 0);
   const weekday = d => (d.getDay() + 6) % 7; // lunes = 0
   return datesBetween(addDays(ymd(first), -weekday(first)), addDays(ymd(last), 6 - weekday(last)));
+}
+
+function monthDates(days, year, month0) {
+  const last = new Date(year, month0 + 1, 0);
+  return datesBetween(ymd(new Date(year, month0, 1)), ymd(last)).filter(date => days[date]);
 }
 
 const yearOf = date => Number(date.slice(0, 4));
@@ -955,8 +962,22 @@ function renderCalendar() {
   $('next').disabled = state.year === YEARS[YEARS.length - 1] && state.month === 11;
   $('status').replaceChildren(...renderLoad([state.year], `Cargando el calendario de ${state.year}…`,
     $('status'), () => goTo(state.year, state.month)));
+  renderMarkMonth();
   $('weekdays').hidden = !ready;
   $('grid').replaceChildren(...(ready ? monthGrid(state.year, state.month) : []).map(renderDay));
+}
+
+function renderMarkMonth() {
+  const {days} = state.years[state.year], dates = monthDates(days, state.year, state.month);
+  const complete = dates.length > 0 && dates.every(date => state.marks[date]);
+  const button = $('mark-month');
+  button.disabled = !dates.length;
+  setText(button, complete ? 'Desmarcar todo el mes' : 'Marcar todo el mes');
+  button.onclick = () => {
+    if (complete && !confirm(`¿Desmarcar todo ${$('month-title').textContent}? `
+      + 'También se quitarán las marcas que pusiste día a día.')) return;
+    setMarks(setDates(store.loadMarks(), days, dates, !complete));
+  };
 }
 
 function loadSaved() {
@@ -1226,6 +1247,12 @@ test('una fecha desmarcada en el calendario vuelve como pendiente', () => {
 test('keepMarked olvida las fechas que ya no están marcadas', () => {
   eq(keepMarked({1: ['2026-01-01', '2026-01-03'], 2: ['2026-01-02']}, {'2026-01-03': {id: 1, qty: 3}}),
     {1: ['2026-01-03'], 2: []});
+});
+test('monthDates da solo los días del mes que tienen datos', () => {
+  const days = {'2026-12-31': {}, '2027-01-02': {}, '2027-01-31': {}, '2027-02-01': {}};
+  eq(monthDates(days, 2027, 0), ['2027-01-02', '2027-01-31']);
+  eq(monthDates(days, 2026, 11), ['2026-12-31']);
+  eq(monthDates(days, 2027, 5), []);
 });
 test('rangeProblem', () => {
   eq(rangeProblem('2026-01-01', '2027-12-31'), '');

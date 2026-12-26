@@ -211,6 +211,81 @@ def check_adjacent(b):
     equal(text(b, cell(december[0], ".name")), "Nuevo", "vecino recuperado al actualizar")
 
 
+def check_mark_month(b):
+    """Un botón marca los días del mes que se ve; si ya lo están todos, los desmarca tras confirmar."""
+    b.block_api(True)
+    b.viewport(1280, 1000)
+    january, neighbour = dates_between("2027-01-01", "2027-01-31"), "2026-12-29"
+    button = "#mark-month"
+    seed(b, {"marks": marks_for([neighbour, january[4]])})
+    open_month(b, 2027, 1)
+    equal(text(b, button), "Marcar todo el mes", "texto con el mes a medias")
+    # Otra pestaña ha marcado un día y su aviso no ha llegado.
+    other = marks_for([neighbour, january[4], "2027-03-01"])
+    b.eval(f"localStorage.setItem('{PREFIX}marks', {json.dumps(json.dumps(other))})")
+    b.click(button)
+    everything = other | marks_for(january)
+    equal(stored_marks(b), everything, "mes marcado, sin los vecinos")
+    equal([is_bought(b, date) for date in (january[0], january[30], "2026-12-28")], [True, True, False], "celdas")
+    equal(b.dialogs, [], "marcar no pregunta")
+    equal(text(b, button), "Desmarcar todo el mes", "texto con el mes completo")
+    b.screenshot(SHOTS / "mes-marcado.png")
+
+    b.click(button)
+    equal(b.dialogs[-1], "¿Desmarcar todo enero de 2027? También se quitarán las marcas que pusiste día a día.",
+          "pregunta al desmarcar")
+    equal(stored_marks(b), everything, "cancelar no cambia nada")
+    b.answer_dialogs(True)
+    b.eval(f"document.querySelector('{button}').focus()")
+    b.key(" ")
+    equal(stored_marks(b), marks_for([neighbour, "2027-03-01"]), "mes desmarcado con el teclado")
+    equal(text(b, button), "Marcar todo el mes", "texto tras desmarcar")
+    equal(b.eval("document.activeElement.id"), "mark-month", "foco en el botón")
+
+    # Marcar el último día a mano también completa el mes, y quitar uno lo deja a medias.
+    b.click(button)
+    b.click(cell(january[9], ".bought"))
+    equal(text(b, button), "Marcar todo el mes", "texto tras quitar un día")
+    b.click(cell(january[9], ".bought"))
+    equal(text(b, button), "Desmarcar todo el mes", "texto tras completar a mano")
+    open_month(b, 2027, 2)
+    equal(text(b, button), "Marcar todo el mes", "texto en otro mes")
+
+    # La lista de compra cuenta enero como comprado.
+    open_list(b, {"marks": marks_for(january)}, today="2027-01-01")
+    equal(rows(b), {}, "lista con el mes comprado")
+
+    # El texto cambia de largo, pero nada se mueve.
+    where = "['#grid', '#prev', '#year'].map(s => (r => [r.x, r.y + scrollY])(document.querySelector(s).getBoundingClientRect()))"
+    for width in (1280, 900, 768, 390, 320):
+        b.viewport(width, 800)
+        seed(b, {"marks": {}})
+        open_month(b, 2027, 1)
+        before = b.eval(where)
+        b.click(button)
+        equal(b.eval(where), before, f"página quieta al marcar el mes a {width}")
+        equal(b.eval("document.documentElement.scrollWidth <= innerWidth"), True, f"sin desbordar a {width}")
+        b.eval("scrollTo(0, 0)")
+        b.screenshot(SHOTS / f"mes-marcado-{width}.png")
+
+    # Solo cuentan los días con datos; sin ninguno, o mientras carga, no se puede pulsar.
+    some = {date: day for date, day in synthetic_years()[2027].items() if date in january[:3]}
+    seed(b, {"year:2027": some, "marks": {}})
+    open_month(b, 2027, 1)
+    b.click(button)
+    equal([stored_marks(b), text(b, button)], [marks_for(january[:3]), "Desmarcar todo el mes"], "mes con datos a medias")
+    off = f"document.querySelector('{button}').disabled"
+    open_month(b, 2027, 2)
+    equal([b.eval(off), text(b, button)], [True, "Marcar todo el mes"], "mes sin datos")
+    b.eval("""state.years = {}; localStorage.removeItem('almanax-tracker:year:2027');
+        window.fetch = () => new Promise((_, no) => { window.fail = () => no(new TypeError('x')); }); 0""")
+    open_month(b, 2027, 1)
+    equal([b.eval(off), text(b, button)], [True, "Marcar todo el mes"], "mes cargando")
+    b.eval("fail()")
+    b.wait("document.querySelector('#status .error')")
+    equal(b.eval(off), True, "mes con error")
+
+
 def check_states(b):
     message = "document.querySelector('#status').textContent"
     b.viewport(1280, 800)
