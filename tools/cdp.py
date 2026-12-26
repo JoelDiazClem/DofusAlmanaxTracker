@@ -17,6 +17,7 @@ KEYS = {  # nombre: (code, código de tecla, texto que escribe)
     "Enter": ("Enter", 13, "\r"),
     "Escape": ("Escape", 27, ""),
     " ": ("Space", 32, " "),
+    "ArrowDown": ("ArrowDown", 40, ""),
 }
 
 

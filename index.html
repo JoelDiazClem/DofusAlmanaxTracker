@@ -83,7 +83,25 @@ h1 { font-size: 1.25rem; }
 footer { padding-top: 24px; padding-bottom: 24px; color: var(--muted); font-size: .875rem; }
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0; }
-#month-title { min-width: 12.5rem; font-size: 1.5rem; text-align: center; } /* Ancho fijo: los botones no saltan al cambiar de mes. */
+/* El título es el botón de su propia lista: un select transparente encima deja el encabezado intacto. */
+.month {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 18rem; /* Ancho fijo: los botones no saltan al cambiar de mes. */
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.month::after { content: ""; width: 9px; height: 9px; margin-top: -5px; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.month:hover { border-color: var(--text); }
+.month:hover #month-title { text-decoration: underline; }
+.month:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+#month { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; text-transform: capitalize; }
+#month-title { font-size: 1.5rem; }
 #month-title::first-letter { text-transform: uppercase; }
 .field { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .year { margin-left: auto; }
@@ -225,7 +243,7 @@ img.is-missing { visibility: hidden; }
   .weekday { position: static; width: auto; height: auto; clip-path: none; font-size: 1.125rem; font-weight: 600; }
 }
 @media (max-width: 599px) {
-  #month-title { order: -1; width: 100%; text-align: left; }
+  .month { order: -1; width: 100%; }
   .year { margin-left: 0; }
   .backup { justify-content: flex-start; }
   #grid { grid-template-columns: minmax(0, 1fr); }
@@ -261,7 +279,10 @@ img.is-missing { visibility: hidden; }
   <section id="view-cal" aria-labelledby="month-title">
     <div class="toolbar">
       <button type="button" id="prev">Anterior</button>
-      <h2 id="month-title" aria-live="polite"></h2>
+      <div class="month">
+        <h2 id="month-title" aria-live="polite"></h2>
+        <select id="month" aria-label="Ir al mes"></select>
+      </div>
       <button type="button" id="next">Siguiente</button>
       <button type="button" id="today">Hoy</button>
       <button type="button" id="mark-month" disabled>Marcar todo el mes</button>
@@ -1123,6 +1144,7 @@ function render() {
 function renderCalendar() {
   const entry = state.years[state.year], ready = entry.status === 'ready';
   setText($('month-title'), monthName(ymd(new Date(state.year, state.month, 1))));
+  $('month').value = state.month;
   $('year').value = state.year;
   $('prev').disabled = state.year === YEARS[0] && state.month === 0;
   $('next').disabled = state.year === YEARS[YEARS.length - 1] && state.month === 11;
@@ -1197,9 +1219,12 @@ function start() {
     };
   }
   $('year').append(...YEARS.map(year => el('option', {value: year}, String(year))));
+  $('month').append(...Array.from({length: 12}, (_, month) =>
+    el('option', {value: month}, monthOnly(ymd(new Date(2026, month, 1))))));
   $('weekdays').append(...monthGrid(2027, 1).slice(0, 7).map(date => el('span', {}, weekdayShort(date))));
   $('prev').onclick = () => moveMonth(-1);
   $('next').onclick = () => moveMonth(1);
+  $('month').onchange = () => goTo(state.year, Number($('month').value));
   $('year').onchange = () => goTo(Number($('year').value), state.month);
   $('today').onclick = showToday;
   $('backup-download').onclick = () =>

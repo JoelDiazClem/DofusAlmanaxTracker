@@ -79,6 +79,11 @@ def choose_year(b, year):
         s.dispatchEvent(new Event('change', {{bubbles: true}})); }})()""")
 
 
+def choose_month(b, month):
+    b.eval(f"""(() => {{ const s = document.querySelector('#month'); s.value = '{month - 1}';
+        s.dispatchEvent(new Event('change', {{bubbles: true}})); }})()""")
+
+
 def check_calendar(b):
     b.block_api(True)
     b.viewport(1280, 800)
@@ -140,6 +145,60 @@ def check_calendar(b):
     broken = "document.querySelector('[data-date=\"2026-01-05\"] img')"
     b.wait(f"getComputedStyle({broken}).visibility === 'hidden'")
     equal(b.eval(f"{broken}.getBoundingClientRect().width"), 32, "hueco del icono roto")
+
+
+def check_month_menu(b):
+    """El título del mes abre la lista de meses del año y salta al elegido."""
+    b.block_api(True)
+    seed(b)
+    choose_year(b, 2027)
+    equal(b.eval("[...document.querySelectorAll('#month option')].map(o => o.textContent)"), MONTHS, "meses")
+    equal(b.eval("document.querySelector('h2#month-title') && !document.querySelector('#month-title select')"),
+          True, "el título sigue siendo un encabezado con solo su texto")
+    choose_month(b, 12)
+    equal(text(b, "#month-title").lower(), "diciembre de 2027", "salto a diciembre")
+    equal(disabled(b), [False, True], "botones tras saltar a diciembre")
+    choose_month(b, 3)
+    equal(text(b, "#month-title").lower(), "marzo de 2027", "salto a marzo")
+    equal(b.eval("document.querySelector('.day:not(.is-adjacent)').dataset.date"), "2027-03-01", "días de marzo")
+    b.click("#next")
+    equal(b.eval("document.querySelector('#month').value"), "3", "la lista sigue a «Siguiente»")
+    choose_year(b, 2026)
+    equal(text(b, "#month-title").lower(), "abril de 2026", "el año conserva el mes")
+    b.click("#today")
+    equal(b.eval("document.querySelector('#month').value === String(state.month)"), True, "la lista sigue a «Hoy»")
+
+    choose_month(b, 4)
+    b.eval("document.querySelector('#month').focus()")
+    b.key("ArrowDown")
+    b.wait("/^mayo/i.test(document.querySelector('#month-title').textContent)")
+    equal(b.eval("document.activeElement.id"), "month", "el foco no se pierde al cambiar con el teclado")
+
+    for scheme in ("light", "dark"):
+        b.scheme(scheme)
+        for width in (1280, 390, 320):
+            b.viewport(width, 844)
+            where = f"{width} {scheme}"
+            widths = set()
+            for month in (5, 9):  # el nombre más corto y el más largo
+                choose_month(b, month)
+                state = b.eval("""(() => {
+                    const box = document.querySelector('.month').getBoundingClientRect();
+                    const range = document.createRange();
+                    range.selectNodeContents(document.querySelector('#month-title'));
+                    const words = range.getBoundingClientRect();
+                    const at = x => document.elementFromPoint(x, (box.top + box.bottom) / 2)?.id;
+                    return {width: box.width, tall: box.height >= 44, hits: [at(words.left + 2), at(box.right - 4)],
+                        fits: words.left >= box.left && words.right <= box.right - 24 && words.height < 40,
+                        cursor: getComputedStyle(document.querySelector('#month')).cursor}; })()""")
+                widths.add(state.pop("width"))
+                equal(state, {"tall": True, "hits": ["month", "month"], "fits": True, "cursor": "pointer"},
+                      f"título del mes {month} a {where}")
+            equal(len(widths), 1, f"ancho constante a {where}")
+            equal(b.eval("document.documentElement.scrollWidth <= innerWidth"), True, f"sin desbordar a {where}")
+            b.screenshot(SHOTS / f"mes-{width}-{scheme}.png")
+    b.click("#month")
+    b.wait("document.querySelector('#month').matches(':open')")
 
 
 def open_month(b, year, month):
