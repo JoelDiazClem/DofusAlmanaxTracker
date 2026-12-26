@@ -208,6 +208,11 @@ class Browser:
         self._send("Input.dispatchKeyEvent", type="keyDown", text=text, **common)
         self._send("Input.dispatchKeyEvent", type="keyUp", **common)
 
+    def type(self, text):
+        """Escribe en el campo con foco, carácter a carácter."""
+        for char in text:
+            self._send("Input.insertText", text=char)
+
     def edit(self, command):
         """Ctrl+C o Ctrl+V de verdad: command es "copy" o "paste"."""
         letter = {"copy": "c", "paste": "v"}[command]

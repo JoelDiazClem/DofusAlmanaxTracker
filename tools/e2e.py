@@ -279,6 +279,7 @@ def check_chars(b):
     equal(text(b, "#chars-hint"), "Cambiar el número no desmarca lo ya comprado.", "aclaración")
     type_chars(b, "3")
     equal(text(b, qty), "×6", "cantidad para 3")
+    b.eval("document.querySelector('#chars').dispatchEvent(new Event('change', {bubbles: true}))")
     for value in ("0", "", "2.5", "1000"):
         type_chars(b, value)
         equal(text(b, qty), "×6", f"cantidad tras escribir {value!r}")
@@ -288,6 +289,22 @@ def check_chars(b):
     equal(b.eval("document.querySelector('#chars').value"), "3", "personajes tras recargar")
     equal(text(b, qty), "×6", "cantidad tras recargar")
     equal(is_bought(b, marked), True, "la marca sigue")
+
+    # Al teclear, los valores intermedios (100, 2) son válidos, pero el resultado no.
+    seed(b, {"chars": "8"})
+    for typed, final in (("1000", "8"), ("2.5", "8"), ("12", "12"), ("1000", "12")):
+        b.eval("document.querySelector('#chars').select()")
+        b.type(typed)
+        b.key("Tab")
+        equal(b.eval("document.querySelector('#chars').value"), final, f"campo tras teclear {typed}")
+        equal(b.eval(f"localStorage.getItem('{PREFIX}chars')"), final, f"guardado tras teclear {typed}")
+        equal(text(b, qty), f"×{2 * int(final)}", f"cantidad tras teclear {typed}")
+
+    # Salir del campo con un clic no debe repintar la casilla que se está pulsando.
+    b.eval("document.querySelector('#chars').select()")
+    b.type("3")
+    b.click(cell(seeded_day(2), ".bought"))
+    equal(is_bought(b, seeded_day(2)), True, "clic en una casilla justo después de teclear")
 
 
 def check_two_tabs(b):
@@ -384,6 +401,16 @@ def check_storage_warning(b):
     equal(text(b, "#storage-warning"), "No se han podido leer las marcas guardadas. Se ha conservado una "
           "copia en el almacenamiento del navegador.", "texto de marcas rotas")
     b.screenshot(SHOTS / "marcas-rotas.png")
+
+    # Si la copia no cabe, el original no se toca aunque otras escrituras sí quepan.
+    b.eval(f"""localStorage.setItem('{PREFIX}marks', '{{roto'); localStorage.removeItem('{PREFIX}marks-backup');
+        const save = Storage.prototype.setItem; Storage.prototype.setItem = function (key, value) {{
+            if (key === '{PREFIX}marks-backup') throw new Error('lleno'); save.call(this, key, value); }};
+        dispatchEvent(new StorageEvent('storage', {{key: '{PREFIX}marks'}}))""")
+    b.click(cell(seeded_day(2), ".bought"))
+    equal(is_bought(b, seeded_day(2)), True, "marca en memoria sin copia")
+    equal(b.eval(f"localStorage.getItem('{PREFIX}marks')"), "{roto", "original conservado sin copia")
+    equal("No se han podido leer" in text(b, "#storage-warning"), True, "sigue el aviso de marcas rotas")
 
     seed(b, {"marks": {}})
     date = seeded_day(2)
@@ -545,6 +572,12 @@ def check_list(b):
     equal(date_range(b), ["2026-12-27", "2027-01-02"], "rango al volver otro día")
     b.eval("window.today = () => '2026-12-28'; document.dispatchEvent(new Event('visibilitychange'))")
     equal(date_range(b), ["2026-12-28", "2027-01-03"], "rango al volver a la página otro día")
+
+    for preset, start in (("7", "2027-12-26"), ("30", "2027-12-03")):
+        open_list(b, today=start)
+        b.click(f"[data-preset='{preset}']")
+        equal(date_range(b), [start, "2027-12-31"], f"{preset} días al final de los datos")
+        equal(rows(b), expected_rows(start, "2027-12-31", 1), f"filas de {preset} días al final")
 
 
 def check_list_states(b):

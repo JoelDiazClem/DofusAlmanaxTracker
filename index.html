@@ -279,7 +279,8 @@ function initialView(today) {
 
 function presetRange(kind, today) {
   const to = kind === 'year' ? `${today.slice(0, 4)}-12-31` : addDays(today, Number(kind) - 1);
-  return {from: today, to};
+  const last = `${YEARS[YEARS.length - 1]}-12-31`;
+  return {from: today, to: to < last ? to : last};
 }
 
 // Datos
@@ -361,7 +362,7 @@ function createStore(getStorage) {
     try {
       return getStorage().getItem(PREFIX + key);
     } catch {
-      store.problem = 'unavailable';
+      store.problem ||= 'unavailable';
       return null;
     }
   }
@@ -372,7 +373,7 @@ function createStore(getStorage) {
       unsaved.delete(key);
     } catch {
       unsaved.set(key, value);
-      store.problem = 'unavailable';
+      store.problem ||= 'unavailable'; // sin tapar el aviso de marcas corruptas
     }
   }
 
@@ -388,7 +389,13 @@ function createStore(getStorage) {
       write('marks-backup', raw);
       return {};
     },
-    saveMarks: marks => write('marks', JSON.stringify(marks)),
+    saveMarks(marks) {
+      const value = JSON.stringify(marks), backup = unsaved.get('marks-backup');
+      if (backup !== undefined) write('marks-backup', backup);
+      // Sin copia, lo guardado es el único original: las marcas nuevas esperan en memoria.
+      if (unsaved.has('marks-backup')) unsaved.set('marks', value);
+      else write('marks', value);
+    },
     loadChars: () => parseCharacters(read('chars') ?? '', 1),
     saveChars: n => write('chars', String(n)),
     loadYear(year) {
@@ -851,12 +858,20 @@ function loadSaved() {
 
 function start() {
   loadSaved();
+  let confirmedChars = state.chars; // al teclear se aplican valores intermedios que quizá haya que deshacer
   $('chars').oninput = () => {
     state.chars = parseCharacters($('chars').value, state.chars);
     store.saveChars(state.chars);
     render();
   };
-  $('chars').onchange = () => { $('chars').value = state.chars; };
+  $('chars').onchange = () => {
+    confirmedChars = parseCharacters($('chars').value, confirmedChars);
+    $('chars').value = confirmedChars;
+    if (confirmedChars === state.chars) return; // repintar anularía el clic con el que se sale del campo
+    state.chars = confirmedChars;
+    store.saveChars(state.chars);
+    render();
+  };
   $('update').onclick = refresh;
   $('export').onclick = downloadMarks;
   $('import').onclick = () => $('import-file').click();
@@ -865,6 +880,7 @@ function start() {
     // Sin clave, la otra pestaña lo ha borrado todo.
     if (![null, `${PREFIX}marks`, `${PREFIX}chars`].includes(key)) return;
     loadSaved();
+    if (key !== `${PREFIX}marks`) confirmedChars = state.chars;
     render();
   });
   // La página puede haber quedado abierta desde ayer: "Hoy" se vuelve a calcular.
@@ -958,6 +974,8 @@ test('presetRange', () => {
   eq(presetRange('7', '2026-12-26'), {from: '2026-12-26', to: '2027-01-01'});
   eq(presetRange('30', '2026-12-26'), {from: '2026-12-26', to: '2027-01-24'});
   eq(presetRange('year', '2026-12-26'), {from: '2026-12-26', to: '2026-12-31'});
+  eq(presetRange('7', '2027-12-26'), {from: '2027-12-26', to: '2027-12-31'});
+  eq(presetRange('30', '2027-12-03'), {from: '2027-12-03', to: '2027-12-31'});
 });
 
 const apiDay = (date, id, qty, subtype = 'resources') => ({date, tribute: {quantity: qty,
@@ -1008,6 +1026,15 @@ test('store guarda y recupera', () => {
 test('marcas corruptas: copia de seguridad y aviso', () => {
   const s = memStorage({[P + 'marks']: '{roto'}), st = createStore(() => s);
   eq(st.loadMarks(), {}); eq(st.problem, 'corrupt'); eq(s.m[P + 'marks-backup'], '{roto');
+});
+test('marcas corruptas: no se pisan mientras falle la copia', () => {
+  const s = memStorage({[P + 'marks']: '{roto'}), save = s.setItem, st = createStore(() => s);
+  s.setItem = (k, v) => { if (k === P + 'marks-backup') throw new Error('lleno'); save(k, v); };
+  const one = {'2026-01-01': {id: 1, qty: 1}}, two = {'2026-01-02': {id: 2, qty: 2}};
+  eq(st.loadMarks(), {}); eq(st.problem, 'corrupt');
+  st.saveMarks(one); eq(s.m[P + 'marks'], '{roto'); eq(st.loadMarks(), one); eq(st.problem, 'corrupt');
+  s.setItem = save;
+  st.saveMarks(two); eq(s.m[P + 'marks-backup'], '{roto'); eq(JSON.parse(s.m[P + 'marks']), two); eq(st.loadMarks(), two);
 });
 test('almacenamiento que lanza: sigue en memoria', () => {
   const st = createStore(() => { throw new Error('denegado'); });
